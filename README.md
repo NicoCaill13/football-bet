@@ -1,3 +1,6 @@
+> **Statut** : cette API « SportsBot » (API-Football) est du code legacy gelé. Le moteur de pronostics pré-match V1.0
+> est spécifié dans [`docs/spec-v1.md`](docs/spec-v1.md). Outillage : Node 24 LTS (`.nvmrc`), npm (`package-lock.json`).
+
 # ⚽️ SportsBot API — Football 1N2 (NestJS · PostgreSQL · Prisma · Docker)
 
 Moteur **1N2** prêt à l’emploi : ingestion de **cotes**, calcul de **probas implicites** (dé-vig), **EV**, décision **1/N/2** avec **tilts Elo/xG/blessures**, **stake** (Kelly plafonné).  
