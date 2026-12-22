@@ -1,6 +1,10 @@
 import { DIXON_COLES_VERSION } from '../../domain/model/dixon-coles';
 import { EloConfig, ELO_VERSION } from '../../domain/model/elo';
 import {
+  DEFAULT_ORDERED_LOGIT_SETTINGS,
+  ORDERED_LOGIT_VERSION,
+} from '../../domain/model/ordered-logit';
+import {
   comparePaired,
   PairedComparison,
   weekBlock,
@@ -40,10 +44,11 @@ import {
   PredictionRecord,
   PredictionStore,
 } from '../ports/backtest-store';
-import { EloRow, runElo } from './elo-model';
+import { EloRow, EloSkips, runElo } from './elo-model';
 import { GoalModelConfig, GoalRow, runGoalModels } from './goal-models';
 
-export const COMPARISON_VERSION = 'champion-challenger-v1';
+// v2: constant validation perimeter for grid selection, Elo skips reported.
+export const COMPARISON_VERSION = 'champion-challenger-v2';
 const MODE = 'ESTIMATED_SIMULATION' as const;
 
 export interface ComparisonConfig {
@@ -186,6 +191,10 @@ export interface Selection {
     readonly config: EloConfig;
     readonly grid: readonly GridLine[];
   };
+  /** Size of the constant validation perimeter used by the goal grids and the Elo grid. */
+  readonly validationPerimeter: { readonly goal: number; readonly elo: number };
+  /** Elo calibration failures summed over the whole validation grid (all configs, horizons). */
+  readonly eloGridCalibrationSkips: number;
   readonly promotedPriorAblation: {
     readonly bestWithout: number | null;
     readonly bestWith: number | null;
@@ -215,6 +224,10 @@ export interface HorizonComparison {
   readonly principal: boolean;
   /** Constant perimeter: test matches predicted by Champion, Poisson, Dixon-Coles and Elo. */
   readonly perimeter: number;
+  /** Elo decisions skipped for the selected config (validation + test seasons), by reason. */
+  readonly eloSkipped: Readonly<
+    Record<string, Readonly<Record<string, number>>>
+  >;
   readonly byCompetition: Readonly<
     Record<string, Readonly<Record<string, ModelSummary>>>
   >;
@@ -365,93 +378,119 @@ export async function compareModels(deps: {
     }
     return { runs, diag };
   };
-  const runEloAll = (c: EloConfig, seasons: ReadonlySet<string>): EloRuns => {
+  const runEloAll = (
+    c: EloConfig,
+    seasons: ReadonlySet<string>,
+  ): { runs: EloRuns; skipped: Map<string, EloSkips> } => {
     const runs: EloRuns = new Map();
+    const skipped = new Map<string, EloSkips>();
     for (const [code, ctx] of leagues) {
-      runs.set(
-        code,
-        runElo({
-          timeline: ctx.timeline,
-          records: ctx.dataset.records,
-          config: c,
-          horizonsMinutes: config.horizonsMinutes,
-          seasons,
-        }).rows,
-      );
+      const r = runElo({
+        timeline: ctx.timeline,
+        records: ctx.dataset.records,
+        config: c,
+        horizonsMinutes: config.horizonsMinutes,
+        seasons,
+      });
+      runs.set(code, r.rows);
+      skipped.set(code, r.skipped);
     }
-    return runs;
+    return { runs, skipped };
   };
 
-  const goalCriteria = new Map<
+  // Validation losses per configuration and horizon, keyed by competition|match. Criteria are
+  // computed afterwards on the intersection of matches scored by EVERY configuration of the grid
+  // (constant validation perimeter), never on configuration-dependent subsets.
+  const matchKey = (code: string, matchId: string) => `${code}|${matchId}`;
+  const goalLosses = new Map<
     string,
-    Map<number, { p: number | null; dc: number | null; n: number }>
+    Map<number, { p: Map<string, number>; dc: Map<string, number> }>
   >();
   goalConfigs.forEach((c, i) => {
     progress(`validation goal grid ${i + 1}/${goalConfigs.length}`);
     const { runs } = runGoal(c, validation);
     const byHorizon = new Map<
       number,
-      { p: number | null; dc: number | null; n: number }
+      { p: Map<string, number>; dc: Map<string, number> }
     >();
     for (const h of config.horizonsMinutes) {
-      const pLoss: number[] = [];
-      const dcLoss: number[] = [];
-      for (const rowsByH of runs.values()) {
+      const p = new Map<string, number>();
+      const dc = new Map<string, number>();
+      for (const [code, rowsByH] of runs) {
         for (const row of rowsByH.get(h) ?? []) {
+          // A match enters the goal perimeter only when both Poisson and Dixon-Coles exist.
           if (row.minEffectiveMatches < config.minimumEffectiveSampleSize)
             continue;
-          pLoss.push(
+          if (!row.dixonColes) continue;
+          const k = matchKey(code, row.matchId);
+          p.set(
+            k,
             meanGoalLogLoss(
               scoreRow(row.poisson, row.homeGoals, row.awayGoals),
             ),
           );
-          if (row.dixonColes)
-            dcLoss.push(
-              meanGoalLogLoss(
-                scoreRow(row.dixonColes, row.homeGoals, row.awayGoals),
-              ),
-            );
+          dc.set(
+            k,
+            meanGoalLogLoss(
+              scoreRow(row.dixonColes, row.homeGoals, row.awayGoals),
+            ),
+          );
         }
       }
-      byHorizon.set(h, { p: mean(pLoss), dc: mean(dcLoss), n: pLoss.length });
+      byHorizon.set(h, { p, dc });
     }
-    goalCriteria.set(keyOf(c), byHorizon);
+    goalLosses.set(keyOf(c), byHorizon);
   });
 
-  const eloCriteria = new Map<
-    string,
-    Map<number, { v: number | null; n: number }>
-  >();
+  const eloLosses = new Map<string, Map<number, Map<string, number>>>();
+  let eloGridCalibrationSkips = 0;
   eloConfigs.forEach((c, i) => {
     progress(`validation Elo grid ${i + 1}/${eloConfigs.length}`);
-    const runs = runEloAll(c, validation);
-    const byHorizon = new Map<number, { v: number | null; n: number }>();
+    const { runs, skipped } = runEloAll(c, validation);
+    for (const byH of skipped.values())
+      for (const reasons of byH.values())
+        for (const [reason, n] of Object.entries(reasons))
+          if (reason.startsWith('ELO_CALIBRATION_'))
+            eloGridCalibrationSkips += n;
+    const byHorizon = new Map<number, Map<string, number>>();
     for (const h of config.horizonsMinutes) {
-      const losses: number[] = [];
-      for (const rowsByH of runs.values())
+      const losses = new Map<string, number>();
+      for (const [code, rowsByH] of runs)
         for (const row of rowsByH.get(h) ?? [])
-          losses.push(
+          losses.set(
+            matchKey(code, row.matchId),
             scoreMatchResult(row.probabilities, row.homeGoals, row.awayGoals)
               .logLoss,
           );
-      byHorizon.set(h, { v: mean(losses), n: losses.length });
+      byHorizon.set(h, losses);
     }
-    eloCriteria.set(eloKey(c), byHorizon);
+    eloLosses.set(eloKey(c), byHorizon);
   });
 
   const selections: Selection[] = config.horizonsMinutes.map((h) => {
-    const pGrid = goalConfigs.map((c) => {
-      const v = goalCriteria.get(keyOf(c))!.get(h)!;
-      return { config: c, criterion: v.p, count: v.n };
-    });
-    const dcGrid = goalConfigs.map((c) => {
-      const v = goalCriteria.get(keyOf(c))!.get(h)!;
-      return { config: c, criterion: v.dc, count: v.n };
-    });
-    const eGrid = eloConfigs.map((c) => {
-      const v = eloCriteria.get(eloKey(c))!.get(h)!;
-      return { config: c, criterion: v.v, count: v.n };
-    });
+    const goalPerimeter = intersectKeys(
+      goalConfigs.map((c) => goalLosses.get(keyOf(c))!.get(h)!.p),
+    );
+    const eloPerimeter = intersectKeys(
+      eloConfigs.map((c) => eloLosses.get(eloKey(c))!.get(h)!),
+    );
+    const meanOn = (losses: Map<string, number>, keys: readonly string[]) =>
+      mean(keys.map((k) => losses.get(k)!));
+    const pGrid = goalConfigs.map((c) => ({
+      config: c,
+      criterion: meanOn(goalLosses.get(keyOf(c))!.get(h)!.p, goalPerimeter),
+      count: goalPerimeter.length,
+    }));
+    const dcGrid = goalConfigs.map((c) => ({
+      config: c,
+      criterion: meanOn(goalLosses.get(keyOf(c))!.get(h)!.dc, goalPerimeter),
+      count: goalPerimeter.length,
+    }));
+    const eGrid = eloConfigs.map((c) => ({
+      config: c,
+      criterion: meanOn(eloLosses.get(eloKey(c))!.get(h)!, eloPerimeter),
+      count: eloPerimeter.length,
+    }));
     const best = <T extends GridLine>(g: readonly T[]): T =>
       [...g].sort(
         (a, b) => (a.criterion ?? Infinity) - (b.criterion ?? Infinity),
@@ -474,6 +513,11 @@ export async function compareModels(deps: {
         bestWithout: bestFor(false),
         bestWith: bestFor(true),
       },
+      validationPerimeter: {
+        goal: goalPerimeter.length,
+        elo: eloPerimeter.length,
+      },
+      eloGridCalibrationSkips,
     };
   });
 
@@ -487,7 +531,7 @@ export async function compareModels(deps: {
     }
     return goalRunCache.get(k)!;
   };
-  const eloRunCache = new Map<string, EloRuns>();
+  const eloRunCache = new Map<string, ReturnType<typeof runEloAll>>();
   const eloRun = (c: EloConfig) => {
     const k = eloKey(c);
     if (!eloRunCache.has(k)) {
@@ -528,7 +572,9 @@ export async function compareModels(deps: {
     const pIdx = index(poisson.runs);
     const dcIdx = index(dixon.runs);
     const flipIdx = index(flipped.runs);
-    const eloIdx = index(elo);
+    const eloIdx = index(elo.runs);
+    const eloSkipped: Record<string, Record<string, number>> = {};
+    for (const [code, byH] of elo.skipped) eloSkipped[code] = byH.get(h) ?? {};
     const minN = config.minimumEffectiveSampleSize;
 
     // Persistence rows (validation + test seasons), independent of the reporting perimeter.
@@ -837,6 +883,7 @@ export async function compareModels(deps: {
       horizonMinutes: h,
       principal: h === config.primaryHorizonMinutes,
       perimeter: perimeterIds.length,
+      eloSkipped,
       byCompetition,
       overall,
       paired,
@@ -909,6 +956,10 @@ export async function compareModels(deps: {
       config: {
         model: 'ELO',
         calibration: 'ORDERED_LOGIT',
+        calibrationSolver: {
+          version: ORDERED_LOGIT_VERSION,
+          ...DEFAULT_ORDERED_LOGIT_SETTINGS,
+        },
         selectedByHorizon: selected('elo'),
       },
     },
@@ -1003,4 +1054,11 @@ function mean(values: readonly number[]): number | null {
   let s = 0;
   for (const v of values) s += v;
   return s / values.length;
+}
+
+/** Keys present in every map, sorted (deterministic perimeter). */
+function intersectKeys(maps: readonly Map<string, number>[]): string[] {
+  if (maps.length === 0) return [];
+  const [first, ...rest] = maps;
+  return [...first.keys()].filter((k) => rest.every((m) => m.has(k))).sort();
 }

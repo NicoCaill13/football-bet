@@ -213,6 +213,31 @@ describe('compareModels (in-memory, synthetic league)', () => {
     }
   });
 
+  it('selects every grid on a constant validation perimeter and reports Elo skips', async () => {
+    const { out } = await run();
+    for (const sel of out.report.selections) {
+      expect(sel.validationPerimeter.goal).toBeGreaterThan(0);
+      expect(sel.validationPerimeter.elo).toBeGreaterThan(0);
+      for (const g of [...sel.poisson.grid, ...sel.dixonColes.grid])
+        expect(g.count).toBe(sel.validationPerimeter.goal);
+      for (const g of sel.elo.grid)
+        expect(g.count).toBe(sel.validationPerimeter.elo);
+      expect(sel.eloGridCalibrationSkips).toBeGreaterThanOrEqual(0);
+    }
+    // Tiny synthetic league: early calibrations may lack an outcome class (reported as such);
+    // the solver itself must never fail.
+    for (const h of out.report.horizons) {
+      for (const reasons of Object.values(h.eloSkipped))
+        for (const reason of Object.keys(reasons))
+          expect([
+            'ELO_CALIBRATION_NOT_CONVERGED',
+            'ELO_CALIBRATION_NON_FINITE',
+            'ELO_CALIBRATION_SINGULAR_HESSIAN',
+          ]).not.toContain(reason);
+      expect(Object.keys(h.eloSkipped).length).toBeGreaterThan(0);
+    }
+  });
+
   it('compares each market series on its own subset without substitution', async () => {
     const { out } = await run();
     const lines = out.report.horizons[0].market;
