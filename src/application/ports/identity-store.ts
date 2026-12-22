@@ -1,10 +1,10 @@
 import {
-  AliasEntry,
   EntityType,
   ProviderMapping,
+  AliasEntry,
   ResolutionQueueEntry,
 } from '../../domain/identity/identity-resolution';
-import { ProviderId } from '../../domain/shared/ids';
+import { ArtifactId, ProviderId } from '../../domain/shared/ids';
 
 /** Persistence needed by identity resolution. Reads return candidates; only the domain decides. */
 export interface IdentityStore {
@@ -18,5 +18,8 @@ export interface IdentityStore {
     normalizedName: string,
   ): Promise<readonly AliasEntry[]>;
   /** Idempotent on (providerId, entityType, externalId, scopeKey). */
-  enqueueResolution(entry: ResolutionQueueEntry): Promise<void>;
+  enqueueResolution(
+    entry: ResolutionQueueEntry,
+    sourceArtifactId: ArtifactId,
+  ): Promise<void>;
 }

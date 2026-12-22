@@ -1,6 +1,8 @@
 import {
   addMinutes,
   instantFromEpochMs,
+  instantFromUtcFields,
+  isValidCivilDate,
   isMidnightUtc,
   parseInstant,
   toIso,
@@ -99,5 +101,44 @@ describe('Instant', () => {
 
   it('refuses a non-integer epoch value', () => {
     expect(() => instantFromEpochMs(1.5)).toThrow(RangeError);
+  });
+});
+
+describe('civil date helpers', () => {
+  it('validates civil dates including leap years', () => {
+    expect(isValidCivilDate({ year: 2024, month: 2, day: 29 })).toBe(true);
+    expect(isValidCivilDate({ year: 2025, month: 2, day: 29 })).toBe(false);
+    expect(isValidCivilDate({ year: 2025, month: 13, day: 1 })).toBe(false);
+    expect(isValidCivilDate({ year: 2025, month: 1, day: 1.5 })).toBe(false);
+  });
+
+  it('builds a UTC instant from fields and rejects impossible ones', () => {
+    const r = instantFromUtcFields({
+      year: 2019,
+      month: 8,
+      day: 9,
+      hour: 18,
+      minute: 45,
+    });
+    expect(r.ok && toIso(r.value)).toBe('2019-08-09T18:45:00.000Z');
+    expect(
+      instantFromUtcFields({
+        year: 2025,
+        month: 2,
+        day: 30,
+        hour: 0,
+        minute: 0,
+      }),
+    ).toEqual({ ok: false, error: 'INVALID_INSTANT' });
+    expect(
+      instantFromUtcFields({
+        year: 2025,
+        month: 2,
+        day: 1,
+        hour: 0,
+        minute: 0,
+        millisecond: 1000,
+      }),
+    ).toEqual({ ok: false, error: 'INVALID_INSTANT' });
   });
 });
