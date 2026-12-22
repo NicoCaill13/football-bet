@@ -14,7 +14,14 @@
         "format": "prettier --write .",
         "prisma:generate": "prisma generate",
         "prisma:migrate": "prisma migrate dev --name init",
-        "prisma:push": "prisma db push"
+        "prisma:push": "prisma db push",
+        "engine:db:up": "docker compose -f docker-compose.engine.yml up -d --wait engine-db",
+        "engine:db:down": "docker compose -f docker-compose.engine.yml down",
+        "engine:prisma:generate": "prisma generate --schema prisma/engine/schema.prisma",
+        "engine:migrate:dev": "prisma migrate dev --schema prisma/engine/schema.prisma",
+        "engine:migrate:deploy": "prisma migrate deploy --schema prisma/engine/schema.prisma",
+        "engine:migrate:status": "prisma migrate status --schema prisma/engine/schema.prisma",
+        "test:integration": "jest -c jest.integration.config.ts"
     },
     "dependencies": {
         "@nestjs/common": "^10.0.0",
