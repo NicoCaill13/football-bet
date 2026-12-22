@@ -16,6 +16,9 @@ import {
   OrderedLogit,
   predictOrderedLogit,
 } from '../../domain/model/ordered-logit';
+
+/** Skipped decisions by horizon (minutes) and reason. */
+export type EloSkips = Map<number, Record<string, number>>;
 import { Instant } from '../../domain/shared/instant';
 import { MatchResultProbabilities } from '../ports/backtest-store';
 
@@ -36,7 +39,9 @@ export interface EloRow {
  * of their availability; the 1X2 distribution comes from an ordered logit on the rating
  * difference WITHOUT HFA (the cut points absorb home advantage: no double counting), fitted on
  * the (pre-match difference, outcome) pairs available at T, excluding the first (warm-up) season
- * of the league history. Calibrations are cached by the number of applied results.
+ * of the league history. Each calibration is a cold-start fit of the pairs alone (independent of
+ * evaluation order); calibrations are cached by the number of applied results. A failed
+ * calibration skips the decision with reason ELO_CALIBRATION_<error>, reported per horizon.
  */
 export function runElo(input: {
   readonly timeline: LeagueTimeline;
@@ -46,7 +51,7 @@ export function runElo(input: {
   readonly seasons: ReadonlySet<string>;
 }): {
   rows: Map<number, EloRow[]>;
-  skipped: Record<string, number>;
+  skipped: EloSkips;
   calibrations: number;
 } {
   const mode = input.timeline.mode;
@@ -68,18 +73,22 @@ export function runElo(input: {
     });
   }
   const sorted = sortEloEvents(events);
-  const calibrations = new Map<number, OrderedLogit | null>();
-  let lastFit: OrderedLogit | null = null;
-  const skipped: Record<string, number> = {};
+  const calibrations = new Map<
+    number,
+    { readonly model: OrderedLogit | null; readonly error: string | null }
+  >();
+  const skipped: EloSkips = new Map();
   const rows = new Map<number, EloRow[]>();
 
   for (const horizon of input.horizonsMinutes) {
+    const skip: Record<string, number> = {};
+    skipped.set(horizon, skip);
     const decided = input.records
       .filter((r) => input.seasons.has(r.seasonLabel))
       .flatMap((r) => {
         const d = decisionFor(r, horizon, mode);
         if (!d.ok) {
-          skipped[d.reason] = (skipped[d.reason] ?? 0) + 1;
+          skip[d.reason] = (skip[d.reason] ?? 0) + 1;
           return [];
         }
         return [{ r, d }];
@@ -99,14 +108,15 @@ export function runElo(input: {
         const pairs = runner.pairs.filter(
           (p) => seasonStartYear(p.seasonLabel) > firstSeason,
         );
-        const fit = fitOrderedLogit(pairs, lastFit);
-        calibration = fit.ok ? fit.value : null;
-        if (fit.ok) lastFit = fit.value;
+        const fit = fitOrderedLogit(pairs);
+        calibration = fit.ok
+          ? { model: fit.value, error: null }
+          : { model: null, error: fit.error };
         calibrations.set(n, calibration);
       }
-      if (!calibration || !r.result) {
-        skipped.ELO_CALIBRATION_UNAVAILABLE =
-          (skipped.ELO_CALIBRATION_UNAVAILABLE ?? 0) + 1;
+      if (!calibration.model || !r.result) {
+        const reason = `ELO_CALIBRATION_${calibration.error ?? 'NO_RESULT'}`;
+        skip[reason] = (skip[reason] ?? 0) + 1;
         continue;
       }
       const diff =
@@ -121,7 +131,7 @@ export function runElo(input: {
         scheduleVersionId: r.schedule.versionId,
         homeGoals: r.result.homeGoals,
         awayGoals: r.result.awayGoals,
-        probabilities: predictOrderedLogit(calibration, diff),
+        probabilities: predictOrderedLogit(calibration.model, diff),
       });
     }
     rows.set(horizon, out);

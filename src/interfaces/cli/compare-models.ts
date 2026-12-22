@@ -33,11 +33,17 @@ function print(r: ComparisonReport): void {
         s.promotedPriorAblation.bestWithout,
       )} with=${f(s.promotedPriorAblation.bestWith)}`,
     );
+    console.log(
+      `  validation perimeter: goal=${s.validationPerimeter.goal} elo=${s.validationPerimeter.elo} | Elo grid calibration skips=${s.eloGridCalibrationSkips}`,
+    );
   }
   for (const h of r.horizons) {
     console.log('');
     console.log(
       `Horizon ${h.horizonMinutes}min${h.principal ? ' (principal)' : ''}: constant perimeter ${h.perimeter} test matches. Log-Loss 1X2 O/U2.5 BTTS`,
+    );
+    console.log(
+      `  Elo skipped (selected config): ${JSON.stringify(h.eloSkipped)}`,
     );
     for (const [code, models] of Object.entries(h.byCompetition)) {
       for (const [m, s] of Object.entries(models)) {
