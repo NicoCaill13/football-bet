@@ -1,0 +1,130 @@
+import { seasonStartYear } from '../../domain/history/season';
+import {
+  EloConfig,
+  EloEvent,
+  EloRunner,
+  sortEloEvents,
+} from '../../domain/model/elo';
+import {
+  decisionFor,
+  effectiveInstant,
+  LeagueMatchRecord,
+  LeagueTimeline,
+} from '../../domain/model/information-set';
+import {
+  fitOrderedLogit,
+  OrderedLogit,
+  predictOrderedLogit,
+} from '../../domain/model/ordered-logit';
+import { Instant } from '../../domain/shared/instant';
+import { MatchResultProbabilities } from '../ports/backtest-store';
+
+export interface EloRow {
+  readonly matchId: string;
+  readonly seasonLabel: string;
+  readonly kickoffAt: Instant;
+  readonly decisionAt: Instant;
+  readonly lockAt: Instant;
+  readonly scheduleVersionId: string;
+  readonly homeGoals: number;
+  readonly awayGoals: number;
+  readonly probabilities: MatchResultProbabilities;
+}
+
+/**
+ * Elo 1X2 for one league and one configuration. Ratings use rating-eligible results in the order
+ * of their availability; the 1X2 distribution comes from an ordered logit on the rating
+ * difference WITHOUT HFA (the cut points absorb home advantage: no double counting), fitted on
+ * the (pre-match difference, outcome) pairs available at T, excluding the first (warm-up) season
+ * of the league history. Calibrations are cached by the number of applied results.
+ */
+export function runElo(input: {
+  readonly timeline: LeagueTimeline;
+  readonly records: readonly LeagueMatchRecord[];
+  readonly config: EloConfig;
+  readonly horizonsMinutes: readonly number[];
+  readonly seasons: ReadonlySet<string>;
+}): {
+  rows: Map<number, EloRow[]>;
+  skipped: Record<string, number>;
+  calibrations: number;
+} {
+  const mode = input.timeline.mode;
+  const events: EloEvent[] = [];
+  let firstSeason = Infinity;
+  for (const r of input.records) {
+    firstSeason = Math.min(firstSeason, seasonStartYear(r.seasonLabel));
+    if (!r.result || !r.eligibleForRating) continue;
+    const at = effectiveInstant(r.result, mode);
+    if (at === null) continue;
+    events.push({
+      matchId: r.matchId,
+      seasonLabel: r.seasonLabel,
+      homeTeamId: r.homeTeamId,
+      awayTeamId: r.awayTeamId,
+      homeGoals: r.result.homeGoals,
+      awayGoals: r.result.awayGoals,
+      availableAt: at,
+    });
+  }
+  const sorted = sortEloEvents(events);
+  const calibrations = new Map<number, OrderedLogit | null>();
+  let lastFit: OrderedLogit | null = null;
+  const skipped: Record<string, number> = {};
+  const rows = new Map<number, EloRow[]>();
+
+  for (const horizon of input.horizonsMinutes) {
+    const decided = input.records
+      .filter((r) => input.seasons.has(r.seasonLabel))
+      .flatMap((r) => {
+        const d = decisionFor(r, horizon, mode);
+        if (!d.ok) {
+          skipped[d.reason] = (skipped[d.reason] ?? 0) + 1;
+          return [];
+        }
+        return [{ r, d }];
+      })
+      .sort(
+        (x, y) =>
+          x.d.decisionAt - y.d.decisionAt ||
+          (x.r.matchId < y.r.matchId ? -1 : 1),
+      );
+    const runner = new EloRunner(input.config, sorted);
+    const out: EloRow[] = [];
+    for (const { r, d } of decided) {
+      runner.advanceTo(d.decisionAt);
+      const n = runner.appliedCount;
+      let calibration = calibrations.get(n);
+      if (calibration === undefined) {
+        const pairs = runner.pairs.filter(
+          (p) => seasonStartYear(p.seasonLabel) > firstSeason,
+        );
+        const fit = fitOrderedLogit(pairs, lastFit);
+        calibration = fit.ok ? fit.value : null;
+        if (fit.ok) lastFit = fit.value;
+        calibrations.set(n, calibration);
+      }
+      if (!calibration || !r.result) {
+        skipped.ELO_CALIBRATION_UNAVAILABLE =
+          (skipped.ELO_CALIBRATION_UNAVAILABLE ?? 0) + 1;
+        continue;
+      }
+      const diff =
+        runner.ratingFor(r.homeTeamId, r.seasonLabel) -
+        runner.ratingFor(r.awayTeamId, r.seasonLabel);
+      out.push({
+        matchId: r.matchId,
+        seasonLabel: r.seasonLabel,
+        kickoffAt: r.schedule.scheduledKickoffAt,
+        decisionAt: d.decisionAt,
+        lockAt: d.lockAt,
+        scheduleVersionId: r.schedule.versionId,
+        homeGoals: r.result.homeGoals,
+        awayGoals: r.result.awayGoals,
+        probabilities: predictOrderedLogit(calibration, diff),
+      });
+    }
+    rows.set(horizon, out);
+  }
+  return { rows, skipped, calibrations: calibrations.size };
+}

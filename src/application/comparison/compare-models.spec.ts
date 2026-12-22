@@ -1,0 +1,318 @@
+import { createHash } from 'node:crypto';
+import { LeagueMatchRecord } from '../../domain/model/information-set';
+import { Instant, instantFromEpochMs } from '../../domain/shared/instant';
+import {
+  BacktestDataSource,
+  Hasher,
+  LeagueDataset,
+  ManifestRecord,
+  MarketDataSource,
+  MarketQuote,
+  PredictionModel,
+  PredictionRecord,
+  PredictionStore,
+} from '../ports/backtest-store';
+import { ComparisonConfig, compareModels } from './compare-models';
+import { runElo } from './elo-model';
+import { runGoalModels } from './goal-models';
+import { buildLeagueTimeline } from '../../domain/model/information-set';
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const at = (ms: number): Instant => instantFromEpochMs(ms);
+
+/**
+ * Synthetic league over three seasons with a promotion between seasons: 6 teams per season,
+ * double round robin, exact kickoff times, deterministic pseudo-random scores.
+ */
+function syntheticLeague(): LeagueMatchRecord[] {
+  const seasons = [
+    { label: '2019-2020', teams: ['a', 'b', 'c', 'd', 'e', 'f'] },
+    { label: '2020-2021', teams: ['a', 'b', 'c', 'd', 'e', 'g'] },
+    { label: '2021-2022', teams: ['a', 'b', 'c', 'd', 'g', 'h'] },
+  ];
+  const records: LeagueMatchRecord[] = [];
+  let k = 0;
+  let seed = 7;
+  const rnd = () =>
+    (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32;
+  seasons.forEach((s, si) => {
+    const t0 = Date.UTC(2019 + si, 7, 3, 15, 0);
+    let round = 0;
+    for (let leg = 0; leg < 2; leg += 1) {
+      for (let r = 0; r < 5; r += 1, round += 1) {
+        for (let i = 0; i < 3; i += 1) {
+          const x = s.teams[(r + i) % 6];
+          const y =
+            s.teams[
+              (r + 5 - i) % 6 === (r + i) % 6 ? (r + 3) % 6 : (r + 5 - i) % 6
+            ];
+          const [home, away] = leg === 0 ? [x, y] : [y, x];
+          const kickoff = t0 + round * 7 * DAY + i * 2 * HOUR;
+          k += 1;
+          records.push({
+            matchId: `m${String(k).padStart(4, '0')}`,
+            seasonLabel: s.label,
+            homeTeamId: home,
+            awayTeamId: away,
+            schedule: {
+              versionId: `s${k}`,
+              scheduledKickoffAt: at(kickoff),
+              kickoffPrecision: 'EXACT_TIME',
+              status: 'SCHEDULED',
+              isConfirmed: true,
+              collectedAt: at(Date.UTC(2026, 11, 22)),
+              availableAt: at(kickoff - 7 * DAY),
+              availabilityQuality: 'ESTIMATED',
+            },
+            result: {
+              homeGoals: Math.floor(rnd() * 4),
+              awayGoals: Math.floor(rnd() * 3),
+              collectedAt: at(Date.UTC(2026, 11, 22)),
+              availableAt: at(kickoff + 150 * 60_000),
+              availabilityQuality: 'ESTIMATED',
+            },
+            eligibleForGoalModel: true,
+            eligibleForRating: true,
+            eligibleForEvaluation: true,
+          });
+        }
+      }
+    }
+  });
+  return records;
+}
+
+class FakeSource implements BacktestDataSource {
+  constructor(private readonly records: LeagueMatchRecord[]) {}
+  async loadLeague(competitionCode: string): Promise<LeagueDataset> {
+    return {
+      competitionCode,
+      records: this.records,
+      versionEntries: this.records
+        .map((r) => `${r.matchId}|${r.schedule.versionId}`)
+        .sort(),
+      artifactIds: ['artifact-1'],
+      artifactSha256: ['a'.repeat(64)],
+    };
+  }
+}
+
+class FakeMarkets implements MarketDataSource {
+  constructor(private readonly quotes: Map<string, MarketQuote[]>) {}
+  async loadMarketQuotes(): Promise<
+    ReadonlyMap<string, readonly MarketQuote[]>
+  > {
+    return this.quotes;
+  }
+}
+
+class MemoryStore implements PredictionStore {
+  readonly saved: {
+    model: PredictionModel;
+    predictions: readonly PredictionRecord[];
+  }[] = [];
+  readonly manifests: ManifestRecord[] = [];
+  async saveManifest(m: ManifestRecord): Promise<string> {
+    this.manifests.push(m);
+    return `manifest-${this.manifests.length}`;
+  }
+  async savePredictions(
+    _id: string,
+    predictions: readonly PredictionRecord[],
+    model: PredictionModel = 'POISSON',
+  ) {
+    this.saved.push({ model, predictions });
+    return { inserted: predictions.length, existing: 0 };
+  }
+}
+
+const hasher: Hasher = {
+  sha256: (t) => createHash('sha256').update(t, 'utf8').digest('hex'),
+};
+
+const smallConfig: ComparisonConfig = {
+  competitions: ['L1'],
+  horizonsMinutes: [10],
+  primaryHorizonMinutes: 10,
+  validationSeasons: ['2020-2021'],
+  testSeasons: ['2021-2022'],
+  goalGrid: {
+    halfLifeDays: [180, 365],
+    regularization: [0.01],
+    promotedTeamPrior: [false, true],
+  },
+  minimumEffectiveSampleSize: 0,
+  effectiveSampleSizeReport: [0, 5],
+  eloGrid: {
+    initialRating: 1500,
+    kFactors: [20],
+    homeAdvantages: [60],
+    seasonRegression: [0.2],
+  },
+  champion: {
+    halfLifeDays: 365,
+    nu: 0.01,
+    promotedTeamPrior: false,
+    xiPerDay: 0.0019,
+  },
+};
+
+describe('compareModels (in-memory, synthetic league)', () => {
+  const records = syntheticLeague();
+  const quotes = new Map<string, MarketQuote[]>();
+  for (const r of records) {
+    quotes.set(r.matchId, [
+      {
+        operator: 'BET365',
+        market: 'MATCH_RESULT',
+        phase: 'PRE_CLOSING',
+        prices: { HOME_WIN: 2.1, DRAW: 3.4, AWAY_WIN: 3.6 },
+      },
+      // Incomplete series: must be rejected, never completed from another operator.
+      {
+        operator: 'PINNACLE',
+        market: 'MATCH_RESULT',
+        phase: 'PRE_CLOSING',
+        prices: { HOME_WIN: 2.0, DRAW: 3.5 },
+      },
+    ]);
+  }
+
+  const run = async (store = new MemoryStore()) => ({
+    store,
+    out: await compareModels({
+      source: new FakeSource(records),
+      markets: new FakeMarkets(quotes),
+      store,
+      hasher,
+      engineVersion: 'test-engine',
+      config: smallConfig,
+    }),
+  });
+
+  it('compares the four models at constant perimeter on test seasons only', async () => {
+    const { out } = await run();
+    const h = out.report.horizons[0];
+    expect(h.perimeter).toBeGreaterThan(0);
+    for (const m of ['CHAMPION_POISSON', 'POISSON', 'DIXON_COLES', 'ELO']) {
+      expect(h.overall[m].count).toBe(h.perimeter);
+    }
+    expect(h.overall.ELO.overUnder25).toBeNull();
+    expect(h.overall.ELO.btts).toBeNull();
+    // DC never changes Over/Under 2.5 relative to Poisson with the same configuration.
+    const sel = out.report.selections[0];
+    if (
+      JSON.stringify(sel.poisson.config) ===
+      JSON.stringify(sel.dixonColes.config)
+    ) {
+      expect(h.overall.DIXON_COLES.overUnder25!.logLoss).toBeCloseTo(
+        h.overall.POISSON.overUnder25!.logLoss!,
+        12,
+      );
+    }
+  });
+
+  it('compares each market series on its own subset without substitution', async () => {
+    const { out } = await run();
+    const lines = out.report.horizons[0].market;
+    const bet365 = lines.find((l) => l.operator === 'BET365');
+    const pinnacle = lines.find((l) => l.operator === 'PINNACLE');
+    expect(bet365!.count).toBe(out.report.horizons[0].perimeter);
+    expect(pinnacle!.count).toBe(0);
+    expect(pinnacle!.invalid).toBe(out.report.horizons[0].perimeter);
+    expect(pinnacle!.marketLogLoss).toBeNull();
+  });
+
+  it('persists one manifest per model; Elo predictions carry only 1X2', async () => {
+    const { store, out } = await run();
+    expect(store.manifests.map((m) => m.modelVersion)).toHaveLength(3);
+    const elo = store.saved.find((s) => s.model === 'ELO')!;
+    expect(elo.predictions.length).toBeGreaterThan(0);
+    expect('over25' in elo.predictions[0].probabilities).toBe(false);
+    expect(Object.keys(out.report.manifests).sort()).toEqual([
+      'DIXON_COLES',
+      'ELO',
+      'POISSON',
+    ]);
+  });
+
+  it('is deterministic: identical inputs give identical reports and manifests', async () => {
+    const a = await run();
+    const b = await run();
+    expect(JSON.stringify(a.out.report)).toBe(JSON.stringify(b.out.report));
+  });
+
+  it('reports the STRICT perimeter as empty (no OBSERVED results)', async () => {
+    const { out } = await run();
+    expect(out.report.strictPerimeter.admissible).toBe(0);
+  });
+});
+
+describe('goal and Elo runners: no leakage at 15:00 / 15:55', () => {
+  it('a result available after T never enters a fit or an Elo rating', () => {
+    const records = syntheticLeague().filter(
+      (r) => r.seasonLabel !== '2021-2022',
+    );
+    // Two matches on the same afternoon: 15:00 and 16:00 (decision 15:50 at H-10min).
+    const last = records[records.length - 1];
+    const k0 = last.schedule.scheduledKickoffAt + 7 * DAY;
+    const mk = (
+      id: string,
+      kickoff: number,
+      home: string,
+      away: string,
+      hg: number,
+    ) => ({
+      ...last,
+      matchId: id,
+      homeTeamId: home,
+      awayTeamId: away,
+      schedule: {
+        ...last.schedule,
+        versionId: `v-${id}`,
+        scheduledKickoffAt: at(kickoff),
+        availableAt: at(kickoff - 7 * DAY),
+      },
+      result: {
+        ...last.result!,
+        homeGoals: hg,
+        awayGoals: 0,
+        availableAt: at(kickoff + 150 * 60_000),
+      },
+    });
+    const early = (hg: number) => mk('z-early', k0, 'a', 'b', hg);
+    const late = mk('z-late', k0 + HOUR, 'c', 'd', 1);
+    const predictLate = (hg: number) => {
+      const all = [...records, early(hg), late];
+      const timeline = buildLeagueTimeline(all, 'ESTIMATED_SIMULATION');
+      const seasons = new Set([late.seasonLabel]);
+      const goal = runGoalModels({
+        timeline,
+        records: all,
+        config: { halfLifeDays: 180, nu: 0.01, promotedTeamPrior: false },
+        horizonsMinutes: [10],
+        seasons,
+      })
+        .rows.get(10)!
+        .find((r) => r.matchId === 'z-late')!;
+      const elo = runElo({
+        timeline,
+        records: all,
+        config: {
+          initialRating: 1500,
+          k: 20,
+          homeAdvantage: 60,
+          seasonRegression: 0.2,
+        },
+        horizonsMinutes: [10],
+        seasons,
+      })
+        .rows.get(10)!
+        .find((r) => r.matchId === 'z-late')!;
+      return { goal: goal.poisson, elo: elo.probabilities };
+    };
+    // Changing the 15:00 score (known only at 17:30) must not change the 16:00 prediction.
+    expect(predictLate(0)).toEqual(predictLate(7));
+  });
+});

@@ -4,7 +4,10 @@ import {
   BacktestDataSource,
   LeagueDataset,
   ManifestRecord,
+  PredictionModel,
   PredictionRecord,
+  MarketDataSource,
+  MarketQuote,
   PredictionStore,
 } from '../../application/ports/backtest-store';
 import { LeagueMatchRecord } from '../../domain/model/information-set';
@@ -87,6 +90,7 @@ export class PrismaBacktestDataSource implements BacktestDataSource {
               }
             : null,
         eligibleForGoalModel: e.eligibleForGoalModel,
+        eligibleForRating: e.eligibleForRating,
         eligibleForEvaluation: e.eligibleForEvaluation,
       });
     }
@@ -143,9 +147,10 @@ export class PrismaPredictionStore implements PredictionStore {
   async savePredictions(
     manifestId: string,
     predictions: readonly PredictionRecord[],
+    model: PredictionModel = 'POISSON',
   ): Promise<{ inserted: number; existing: number }> {
     const stored = await this.prisma.prediction.findMany({
-      where: { manifestId, model: 'POISSON' },
+      where: { manifestId, model },
       select: { matchId: true, scopeKey: true, decisionAt: true },
     });
     const key = (matchId: string, scopeKey: string, at: number) =>
@@ -160,6 +165,9 @@ export class PrismaPredictionStore implements PredictionStore {
       const batch = missing
         .slice(i, i + BATCH)
         .map((p) => ({ id: randomUUID(), p }));
+      const goalRows = batch.flatMap(({ id, p }) =>
+        'over25' in p.probabilities ? [{ id, g: p.probabilities }] : [],
+      );
       await this.prisma.$transaction([
         this.prisma.prediction.createMany({
           data: batch.map(({ id, p }) => ({
@@ -167,7 +175,7 @@ export class PrismaPredictionStore implements PredictionStore {
             matchId: p.matchId,
             scheduleVersionId: p.scheduleVersionId,
             manifestId,
-            model: 'POISSON' as const,
+            model,
             scopeKey: p.scopeKey,
             decisionAt: new Date(p.decisionAt),
             lockAt: new Date(p.lockAt),
@@ -181,25 +189,63 @@ export class PrismaPredictionStore implements PredictionStore {
             awayWin: p.probabilities.awayWin,
           })),
         }),
-        this.prisma.predictionOverUnder25.createMany({
-          data: batch.map(({ id, p }) => ({
-            predictionId: id,
-            over: p.probabilities.over25,
-            under: p.probabilities.under25,
-          })),
-        }),
-        this.prisma.predictionBtts.createMany({
-          data: batch.map(({ id, p }) => ({
-            predictionId: id,
-            yes: p.probabilities.bttsYes,
-            no: p.probabilities.bttsNo,
-          })),
-        }),
+        ...(goalRows.length === 0
+          ? []
+          : [
+              this.prisma.predictionOverUnder25.createMany({
+                data: goalRows.map(({ id, g }) => ({
+                  predictionId: id,
+                  over: g.over25,
+                  under: g.under25,
+                })),
+              }),
+              this.prisma.predictionBtts.createMany({
+                data: goalRows.map(({ id, g }) => ({
+                  predictionId: id,
+                  yes: g.bttsYes,
+                  no: g.bttsNo,
+                })),
+              }),
+            ]),
       ]);
     }
     return {
       inserted: missing.length,
       existing: predictions.length - missing.length,
     };
+  }
+}
+
+export class PrismaMarketDataSource implements MarketDataSource {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async loadMarketQuotes(
+    competitionCode: string,
+  ): Promise<ReadonlyMap<string, readonly MarketQuote[]>> {
+    const snapshots = await this.prisma.marketSnapshot.findMany({
+      where: { match: { season: { competition: { code: competitionCode } } } },
+      orderBy: { id: 'asc' },
+      select: {
+        matchId: true,
+        market: true,
+        declaredPhase: true,
+        operator: { select: { code: true } },
+        prices: { select: { outcome: true, decimalOdds: true } },
+      },
+    });
+    const byMatch = new Map<string, MarketQuote[]>();
+    for (const s of snapshots) {
+      const prices: Record<string, number> = {};
+      for (const p of s.prices) prices[p.outcome] = p.decimalOdds.toNumber();
+      const list = byMatch.get(s.matchId) ?? [];
+      list.push({
+        operator: s.operator.code,
+        market: s.market,
+        phase: s.declaredPhase,
+        prices,
+      });
+      byMatch.set(s.matchId, list);
+    }
+    return byMatch;
   }
 }

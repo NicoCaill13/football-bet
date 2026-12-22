@@ -44,6 +44,7 @@ function record(
         }
       : null,
     eligibleForGoalModel: true,
+    eligibleForRating: true,
     eligibleForEvaluation: true,
     ...overrides,
   };

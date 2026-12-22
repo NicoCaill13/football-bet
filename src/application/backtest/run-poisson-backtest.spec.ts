@@ -55,6 +55,7 @@ function syntheticLeague(): LeagueMatchRecord[] {
           availabilityQuality: 'ESTIMATED',
         },
         eligibleForGoalModel: true,
+        eligibleForRating: true,
         eligibleForEvaluation: true,
       });
     }
