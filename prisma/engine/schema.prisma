@@ -7,9 +7,9 @@
 // - All instants are timestamptz and written in UTC.
 // - Unique constraints contain only NOT NULL columns (PostgreSQL treats NULLs as distinct).
 // - Every relation is ON DELETE RESTRICT / ON UPDATE RESTRICT.
-// - Immutable history (append-only, createdAt only): SourceArtifact, MatchScheduleVersion,
-//   MatchResultVersion, MatchEligibilityVersion, MarketSnapshot, MarketOutcomePrice,
-//   ExperimentManifest, Prediction and its per-market probability rows.
+// - Immutable history (append-only, createdAt only): SourceArtifact, SourceArtifactCollection,
+//   MatchScheduleVersion, MatchResultVersion, MatchEligibilityVersion, MarketSnapshot,
+//   MarketOutcomePrice, ExperimentManifest, Prediction and its per-market probability rows.
 // - Audited operational state (createdAt + updatedAt): reference entities, mappings, aliases,
 //   identity resolution queue, source collections.
 // - CHECK constraints and immutability triggers are not expressible in Prisma 5; they are listed
@@ -187,20 +187,19 @@ model SourceCollection {
   createdAt   DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
 
-  provider  Provider         @relation(fields: [providerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  artifacts SourceArtifact[]
+  provider  Provider                   @relation(fields: [providerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  artifacts SourceArtifactCollection[]
 
   @@index([providerId, startedAt])
 }
 
-/// Immutable bytes, content-addressed. collectedAt is the first collection of these bytes;
-/// re-importing identical bytes reuses the artifact and never moves collectedAt.
+/// Immutable bytes, content-addressed (deduplicated). collectedAt is the first collection of these
+/// bytes; every collection, including re-imports of identical bytes, is traced in
+/// SourceArtifactCollection and never moves collectedAt.
 model SourceArtifact {
   id                 String            @id @default(uuid()) @db.Uuid
   sha256             String            @unique @db.Char(64)
   providerId         String            @db.Uuid
-  collectionId       String            @db.Uuid
-  originalName       String
   mediaType          String
   byteSize           Int
   collectedAt        DateTime          @db.Timestamptz(3)
@@ -209,7 +208,7 @@ model SourceArtifact {
   createdAt          DateTime          @default(now()) @db.Timestamptz(3)
 
   provider         Provider                     @relation(fields: [providerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  collection       SourceCollection             @relation(fields: [collectionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  collections      SourceArtifactCollection[]
   scheduleVersions MatchScheduleVersion[]
   resultVersions   MatchResultVersion[]
   marketSnapshots  MarketSnapshot[]
@@ -217,6 +216,28 @@ model SourceArtifact {
   manifests        ExperimentManifestArtifact[]
   // CHECK: sha256 ~ '^[0-9a-f]{64}$'; byteSize >= 0;
   //        (publishedAt IS NULL) = (publishedAtQuality IS NULL); publishedAtQuality <> 'OBSERVED'.
+  // INVARIANT (written in the same transaction as the first SourceArtifactCollection row):
+  //        collectedAt = MIN(SourceArtifactCollection.collectedAt) for this artifact.
+  // TRIGGER: reject UPDATE and DELETE.
+}
+
+/// One collection event of an artifact: links every collection run to the deduplicated bytes it
+/// observed, with the instant and file name of that collection.
+model SourceArtifactCollection {
+  collectionId String   @db.Uuid
+  artifactId   String   @db.Uuid
+  collectedAt  DateTime @db.Timestamptz(3)
+  /// File name or request path as seen during this collection; identical bytes may differ here.
+  originalName String
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  collection SourceCollection @relation(fields: [collectionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  artifact   SourceArtifact   @relation(fields: [artifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // TRIGGER: collection.providerId = artifact.providerId;
+  //          collectedAt >= artifact.collectedAt; reject UPDATE and DELETE.
+
+  @@id([collectionId, artifactId])
+  @@index([artifactId, collectedAt])
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -224,7 +245,8 @@ model SourceArtifact {
 // ---------------------------------------------------------------------------------------------
 
 /// The eight V1.0 competitions are declared in src/domain/competition/competition-catalog.ts
-/// and seeded here; historical ingestion enablement lives in that catalog, not in the database.
+/// and seeded here; the pipeline status (in or out of the current stage pipeline) lives in that
+/// catalog, not in the database.
 model Competition {
   id        String          @id @default(uuid()) @db.Uuid
   /// Internal code: L1, LL, PL, SA, BUN, UCL, UEL, UECL. Never a provider code.
@@ -541,6 +563,9 @@ model MarketSnapshot {
   prices         MarketOutcomePrice[]
   // CHECK: (simultaneity = 'TIMESTAMPED') = (quotedAt IS NOT NULL).
   // TRIGGER: reject UPDATE and DELETE.
+  // KNOWN LIMIT: this key fits PROVIDER_GROUPED data (one snapshot per artifact, match, operator,
+  // market, phase). A timestamped series delivered in a single artifact will need an additional
+  // NOT NULL key column (e.g. a per-artifact sequence) via an additive migration.
 
   @@unique([sourceArtifactId, matchId, operatorId, market, declaredPhase])
   @@index([matchId, market, operatorId])

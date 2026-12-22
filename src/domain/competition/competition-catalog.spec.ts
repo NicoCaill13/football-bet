@@ -16,15 +16,21 @@ describe('COMPETITION_CATALOG', () => {
     ]);
   });
 
-  it('marks the three UEFA competitions as declared without source', () => {
-    const noSource = COMPETITION_CATALOG.filter(
-      (c) => c.status === 'DECLARED_NO_SOURCE',
+  it('declares the three UEFA competitions outside the Stage 1 pipeline', () => {
+    const outOfPipeline = COMPETITION_CATALOG.filter(
+      (c) => c.status === 'DECLARED_OUT_OF_PIPELINE',
     );
-    expect(noSource.map((c) => c.code).sort()).toEqual(['UCL', 'UECL', 'UEL']);
+    expect(outOfPipeline.map((c) => c.code).sort()).toEqual([
+      'UCL',
+      'UECL',
+      'UEL',
+    ]);
   });
 
-  it('activates the five domestic leagues only', () => {
-    const enabled = COMPETITION_CATALOG.filter((c) => c.status === 'ACTIVE');
+  it('includes the five domestic leagues only in the Stage 1 pipeline', () => {
+    const enabled = COMPETITION_CATALOG.filter(
+      (c) => c.status === 'IN_PIPELINE',
+    );
     expect(enabled.map((c) => c.code).sort()).toEqual([
       'BUN',
       'L1',
