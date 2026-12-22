@@ -1,0 +1,28 @@
+# Dedicated PostgreSQL for the pre-match engine (prisma/engine). Isolated from the legacy
+# docker-compose.yml and from other projects: own Compose project, container, volume and a
+# loopback-only port (55432). Local development credentials only, never reused elsewhere.
+#   Start: npm run engine:db:up
+#   Stop:  npm run engine:db:down   (keeps data; add -v manually only to drop the volume)
+name: football-bet-engine
+
+services:
+  engine-db:
+    image: postgres:16-alpine
+    container_name: football-bet-engine-db
+    environment:
+      POSTGRES_USER: engine
+      POSTGRES_PASSWORD: engine_local_dev
+      POSTGRES_DB: engine
+    ports:
+      - '127.0.0.1:55432:5432'
+    volumes:
+      - engine_db_data:/var/lib/postgresql/data
+      - ./docker/engine-db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U engine -d engine']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  engine_db_data:
