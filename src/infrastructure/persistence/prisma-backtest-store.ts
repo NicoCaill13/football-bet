@@ -1,0 +1,205 @@
+import { randomUUID } from 'node:crypto';
+import { Prisma, PrismaClient } from '.prisma/engine-client';
+import {
+  BacktestDataSource,
+  LeagueDataset,
+  ManifestRecord,
+  PredictionRecord,
+  PredictionStore,
+} from '../../application/ports/backtest-store';
+import { LeagueMatchRecord } from '../../domain/model/information-set';
+import { instantFromEpochMs } from '../../domain/shared/instant';
+
+const ms = (d: Date) => instantFromEpochMs(d.getTime());
+
+/** Reads the latest version of each history row for one league (read-only). */
+export class PrismaBacktestDataSource implements BacktestDataSource {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async loadLeague(competitionCode: string): Promise<LeagueDataset> {
+    const latest = { orderBy: { version: 'desc' as const }, take: 1 };
+    const matches = await this.prisma.match.findMany({
+      where: { season: { competition: { code: competitionCode } } },
+      orderBy: { id: 'asc' },
+      select: {
+        id: true,
+        homeTeamId: true,
+        awayTeamId: true,
+        season: { select: { label: true } },
+        scheduleVersions: {
+          ...latest,
+          include: {
+            sourceArtifact: {
+              select: { id: true, sha256: true, collectedAt: true },
+            },
+          },
+        },
+        resultVersions: {
+          ...latest,
+          include: {
+            sourceArtifact: {
+              select: { id: true, sha256: true, collectedAt: true },
+            },
+          },
+        },
+        eligibilityVersions: latest,
+      },
+    });
+    const records: LeagueMatchRecord[] = [];
+    const versionEntries: string[] = [];
+    const artifacts = new Map<string, string>();
+    for (const m of matches) {
+      const s = m.scheduleVersions[0];
+      const r = m.resultVersions[0];
+      const e = m.eligibilityVersions[0];
+      if (!s || !e) continue; // never happens after Lot 1E; a partial row is not guessed
+      artifacts.set(s.sourceArtifact.id, s.sourceArtifact.sha256);
+      if (r) artifacts.set(r.sourceArtifact.id, r.sourceArtifact.sha256);
+      versionEntries.push(`${m.id}|${s.id}|${r?.id ?? '-'}|${e.id}`);
+      const played =
+        r &&
+        r.kind === 'REGULATION_FINAL' &&
+        r.homeGoals !== null &&
+        r.awayGoals !== null;
+      records.push({
+        matchId: m.id,
+        seasonLabel: m.season.label,
+        homeTeamId: m.homeTeamId,
+        awayTeamId: m.awayTeamId,
+        schedule: {
+          versionId: s.id,
+          scheduledKickoffAt: ms(s.scheduledKickoffAt),
+          kickoffPrecision: s.kickoffPrecision,
+          status: s.status,
+          isConfirmed: s.isConfirmed,
+          collectedAt: ms(s.sourceArtifact.collectedAt),
+          availableAt: ms(s.availableAt),
+          availabilityQuality: s.availabilityQuality,
+        },
+        result:
+          played && r && r.homeGoals !== null && r.awayGoals !== null
+            ? {
+                homeGoals: r.homeGoals,
+                awayGoals: r.awayGoals,
+                collectedAt: ms(r.sourceArtifact.collectedAt),
+                availableAt: ms(r.resultAvailableAt),
+                availabilityQuality: r.resultAvailabilityQuality,
+              }
+            : null,
+        eligibleForGoalModel: e.eligibleForGoalModel,
+        eligibleForEvaluation: e.eligibleForEvaluation,
+      });
+    }
+    const sortedArtifacts = [...artifacts.entries()].sort(([a], [b]) =>
+      a < b ? -1 : 1,
+    );
+    return {
+      competitionCode,
+      records,
+      versionEntries: versionEntries.sort(),
+      artifactIds: sortedArtifacts.map(([id]) => id),
+      artifactSha256: sortedArtifacts.map(([, sha]) => sha).sort(),
+    };
+  }
+}
+
+const BATCH = 2000;
+
+export class PrismaPredictionStore implements PredictionStore {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async saveManifest(manifest: ManifestRecord): Promise<string> {
+    const found = await this.prisma.experimentManifest.findUnique({
+      where: { manifestSha256: manifest.manifestSha256 },
+      select: { id: true },
+    });
+    if (found) return found.id;
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.experimentManifest.create({
+        data: {
+          manifestSha256: manifest.manifestSha256,
+          runKind: manifest.runKind,
+          engineVersion: manifest.engineVersion,
+          modelVersion: manifest.modelVersion,
+          configSha256: manifest.configSha256,
+          config: manifest.config as Prisma.InputJsonValue,
+          datasetSha256: manifest.datasetSha256,
+          numberConvention: manifest.numberConvention,
+        },
+        select: { id: true },
+      });
+      if (manifest.artifactIds.length > 0) {
+        await tx.experimentManifestArtifact.createMany({
+          data: manifest.artifactIds.map((artifactId) => ({
+            manifestId: created.id,
+            artifactId,
+          })),
+        });
+      }
+      return created.id;
+    });
+  }
+
+  async savePredictions(
+    manifestId: string,
+    predictions: readonly PredictionRecord[],
+  ): Promise<{ inserted: number; existing: number }> {
+    const stored = await this.prisma.prediction.findMany({
+      where: { manifestId, model: 'POISSON' },
+      select: { matchId: true, scopeKey: true, decisionAt: true },
+    });
+    const key = (matchId: string, scopeKey: string, at: number) =>
+      `${matchId}|${scopeKey}|${at}`;
+    const known = new Set(
+      stored.map((p) => key(p.matchId, p.scopeKey, p.decisionAt.getTime())),
+    );
+    const missing = predictions.filter(
+      (p) => !known.has(key(p.matchId, p.scopeKey, p.decisionAt)),
+    );
+    for (let i = 0; i < missing.length; i += BATCH) {
+      const batch = missing
+        .slice(i, i + BATCH)
+        .map((p) => ({ id: randomUUID(), p }));
+      await this.prisma.$transaction([
+        this.prisma.prediction.createMany({
+          data: batch.map(({ id, p }) => ({
+            id,
+            matchId: p.matchId,
+            scheduleVersionId: p.scheduleVersionId,
+            manifestId,
+            model: 'POISSON' as const,
+            scopeKey: p.scopeKey,
+            decisionAt: new Date(p.decisionAt),
+            lockAt: new Date(p.lockAt),
+          })),
+        }),
+        this.prisma.predictionMatchResult.createMany({
+          data: batch.map(({ id, p }) => ({
+            predictionId: id,
+            homeWin: p.probabilities.homeWin,
+            draw: p.probabilities.draw,
+            awayWin: p.probabilities.awayWin,
+          })),
+        }),
+        this.prisma.predictionOverUnder25.createMany({
+          data: batch.map(({ id, p }) => ({
+            predictionId: id,
+            over: p.probabilities.over25,
+            under: p.probabilities.under25,
+          })),
+        }),
+        this.prisma.predictionBtts.createMany({
+          data: batch.map(({ id, p }) => ({
+            predictionId: id,
+            yes: p.probabilities.bttsYes,
+            no: p.probabilities.bttsNo,
+          })),
+        }),
+      ]);
+    }
+    return {
+      inserted: missing.length,
+      existing: predictions.length - missing.length,
+    };
+  }
+}
