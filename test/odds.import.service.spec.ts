@@ -1,6 +1,7 @@
+// Must be imported first: registers the ApiFootballClient module mock.
+import { setApiFootballMock } from './mocks/api-football.mock';
 import { OddsImportService } from 'src/odds/odds.import.service';
 import { createPrismaMock } from './mocks/prisma.mock';
-import { setApiFootballMock } from './mocks/api-football.mock';
 
 describe('OddsImportService', () => {
   const prisma = createPrismaMock();
@@ -21,7 +22,7 @@ describe('OddsImportService', () => {
     } as any;
 
     // @ts-ignore accès test à la méthode privée
-    const rows = (svc as any).parse1X2(input);
+    const rows = (svc as any).parse1x2Rows(input);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ book: 'bet365', o1: 2.10, oX: 3.30, o2: 3.20 });
     expect(rows[1]).toMatchObject({ book: 'Unibet', o1: 2.05, oX: 3.35, o2: 3.40 });
@@ -39,15 +40,14 @@ describe('OddsImportService', () => {
     prisma.odds.createMany.mockResolvedValue({ count: 2 });
 
     setApiFootballMock({
-      oddsRange: jest.fn().mockResolvedValue({
-        results: [{
+      odds: jest.fn().mockResolvedValue({
+        response: [{
           fixture: { id: 5001 },
           bookmakers: [
             { name: 'bet365', bets: [{ name: 'Match Winner', values: [{ value: 'Home', odd: '2.10' }, { value: 'Draw', odd: '3.30' }, { value: 'Away', odd: '3.20' }] }] },
             { name: 'Unibet', bets: [{ name: '1X2',         values: [{ value: '1', odd: '2.05' },  { value: 'X', odd: '3.35' },  { value: '2', odd: '3.40' }] }] }
           ]
         }],
-        paging: { current: 1, total: 1 }
       })
     });
 

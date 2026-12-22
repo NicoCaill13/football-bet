@@ -1,4 +1,11 @@
 dist
 node_modules
 .env
-**/migrations
+.env.*
+!.env.example
+coverage
+*.tsbuildinfo
+# Provider data stays local: no real CSV in Git (synthetic fixtures only).
+/data/
+*.csv
+!test/fixtures/**/*.csv

@@ -1,6 +1,7 @@
+// Must be imported first: registers the ApiFootballClient module mock.
+import { setApiFootballMock } from './mocks/api-football.mock';
 import { AfImportService } from 'src/import/af-import.service';
 import { createPrismaMock } from './mocks/prisma.mock';
-import { setApiFootballMock } from './mocks/api-football.mock';
 
 describe('AfImportService', () => {
   const prisma = createPrismaMock();
@@ -21,7 +22,7 @@ describe('AfImportService', () => {
     prisma.season.create.mockResolvedValue({ id: 20, label: '2025-2026' });
 
     // Équipes : la logique peut utiliser upsert OU createMany
-    prisma.team.findFirst.mockResolvedValue(null);
+    prisma.team.findFirst.mockImplementation(({ where }: { where: { afTeamId: number } }) => ({ id: where.afTeamId }));
     prisma.team.upsert.mockImplementation(({ create }: any) => ({ id: create?.afTeamId ?? 999 }));
     prisma.team.create.mockImplementation((args: any) => ({ id: args?.data?.afTeamId ?? 999 }));
     prisma.team.createMany.mockResolvedValue({ count: 18 });
@@ -42,14 +43,14 @@ describe('AfImportService', () => {
     }));
 
     setApiFootballMock({
-      teams: jest.fn().mockResolvedValue(mockTeamsList),
-      fixturesSeason: jest.fn().mockResolvedValue([
+      teams: jest.fn().mockResolvedValue({ response: mockTeamsList }),
+      fixturesSeason: jest.fn().mockResolvedValue({ response: [
         {
           fixture: { id: 5001, date: '2025-08-24T18:45:00.000Z', status: { short: 'NS' }, venue: { name: 'Stadium' } },
           league:  { id: 61, season: 2025, round: 'Regular Season - 1' },
           teams:   { home: { id: 1, name: 'Team 1' }, away: { id: 2, name: 'Team 2' } },
         },
-      ]),
+      ] }),
     });
 
     const res = await svc.importLeagueSeason('L1', 2025);
