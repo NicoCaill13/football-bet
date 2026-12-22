@@ -21,6 +21,8 @@
         "engine:migrate:dev": "prisma migrate dev --schema prisma/engine/schema.prisma",
         "engine:migrate:deploy": "prisma migrate deploy --schema prisma/engine/schema.prisma",
         "engine:migrate:status": "prisma migrate status --schema prisma/engine/schema.prisma",
+        "engine:import-history": "ts-node --transpile-only src/interfaces/cli/import-history.ts",
+        "engine:resolve-identities": "ts-node --transpile-only src/interfaces/cli/resolve-identities.ts",
         "test:integration": "jest -c jest.integration.config.ts"
     },
     "dependencies": {

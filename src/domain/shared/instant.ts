@@ -46,6 +46,64 @@ function daysFromCivil(year: number, month: number, day: number): number {
   return era * 146097 + doe - 719468;
 }
 
+/** A calendar date in the proleptic Gregorian calendar (month 1-12). */
+export interface CivilDate {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+}
+
+/** Civil date and wall-clock time, without any time zone. */
+export interface CivilDateTime extends CivilDate {
+  readonly hour: number;
+  readonly minute: number;
+  readonly second?: number;
+  readonly millisecond?: number;
+}
+
+export function isValidCivilDate(date: CivilDate): boolean {
+  return (
+    Number.isInteger(date.year) &&
+    Number.isInteger(date.month) &&
+    Number.isInteger(date.day) &&
+    date.month >= 1 &&
+    date.month <= 12 &&
+    date.day >= 1 &&
+    date.day <= daysInMonth(date.year, date.month)
+  );
+}
+
+/**
+ * Interprets civil fields as UTC. Every field is range-checked: an impossible value is rejected,
+ * never rolled over to another day or hour.
+ */
+export function instantFromUtcFields(
+  fields: CivilDateTime,
+): Result<Instant, 'INVALID_INSTANT'> {
+  const second = fields.second ?? 0;
+  const millisecond = fields.millisecond ?? 0;
+  const clockFields = [fields.hour, fields.minute, second, millisecond];
+  if (
+    !isValidCivilDate(fields) ||
+    !clockFields.every(Number.isInteger) ||
+    fields.hour < 0 ||
+    fields.hour > 23 ||
+    fields.minute < 0 ||
+    fields.minute > 59 ||
+    second < 0 ||
+    second > 59 ||
+    millisecond < 0 ||
+    millisecond > 999
+  ) {
+    return err('INVALID_INSTANT');
+  }
+  return ok(
+    (daysFromCivil(fields.year, fields.month, fields.day) * MS_PER_DAY +
+      ((fields.hour * 60 + fields.minute) * 60 + second) * 1000 +
+      millisecond) as Instant,
+  );
+}
+
 /**
  * Strict ISO-8601 parser. Every calendar and clock field is range-checked, so an impossible date
  * such as 2025-02-30 is rejected instead of being rolled over to another day. Does not rely on
@@ -59,31 +117,27 @@ export function parseInstant(iso: string): Result<Instant, InstantParseError> {
   const [year, month, day, hour, minute] = [m[1], m[2], m[3], m[4], m[5]].map(
     Number,
   );
-  const second = m[6] === undefined ? 0 : Number(m[6]);
-  const millis = m[7] === undefined ? 0 : Number(m[7].padEnd(3, '0'));
   const offsetSign = m[9] === '-' ? -1 : 1;
   const offsetHours = m[8] ? 0 : Number(m[10]);
   const offsetMinutes = m[8] ? 0 : Number(m[11]);
-  if (
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > daysInMonth(year, month) ||
-    hour > 23 ||
-    minute > 59 ||
-    second > 59 ||
-    offsetHours > 23 ||
-    offsetMinutes > 59
-  ) {
+  if (offsetHours > 23 || offsetMinutes > 59) {
     return err('INVALID_INSTANT');
   }
-  const localMs =
-    daysFromCivil(year, month, day) * MS_PER_DAY +
-    ((hour * 60 + minute) * 60 + second) * 1000 +
-    millis;
+  const local = instantFromUtcFields({
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second: m[6] === undefined ? 0 : Number(m[6]),
+    millisecond: m[7] === undefined ? 0 : Number(m[7].padEnd(3, '0')),
+  });
+  if (!local.ok) {
+    return local;
+  }
   const offsetMs =
     offsetSign * (offsetHours * 60 + offsetMinutes) * MS_PER_MINUTE;
-  return ok((localMs - offsetMs) as Instant);
+  return ok((local.value - offsetMs) as Instant);
 }
 
 /** Wraps epoch milliseconds coming from a trusted boundary (e.g. a persisted timestamptz). */
