@@ -1,0 +1,660 @@
+// Pre-match prediction engine V1.0: dedicated schema, isolated from the frozen legacy schema
+// (prisma/schema.prisma). Every Prisma command targeting this file must pass
+// `--schema prisma/engine/schema.prisma` explicitly.
+//
+// Conventions
+// - Internal identifiers are UUIDs, independent of any provider code.
+// - All instants are timestamptz and written in UTC.
+// - Unique constraints contain only NOT NULL columns (PostgreSQL treats NULLs as distinct).
+// - Every relation is ON DELETE RESTRICT / ON UPDATE RESTRICT.
+// - Immutable history (append-only, createdAt only): SourceArtifact, MatchScheduleVersion,
+//   MatchResultVersion, MatchEligibilityVersion, MarketSnapshot, MarketOutcomePrice,
+//   ExperimentManifest, Prediction and its per-market probability rows.
+// - Audited operational state (createdAt + updatedAt): reference entities, mappings, aliases,
+//   identity resolution queue, source collections.
+// - CHECK constraints and immutability triggers are not expressible in Prisma 5; they are listed
+//   next to each model and must be added as raw SQL in the initial migration (Lot 1C).
+
+generator client {
+  provider      = "prisma-client-js"
+  // Separate client output so the legacy @prisma/client is never overwritten.
+  output        = "../../node_modules/.prisma/engine-client"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("ENGINE_DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------------------------
+
+/// Entity kinds that can be mapped to provider identifiers. PLAYER and VENUE are added later
+/// (enum extension plus one nullable FK column on ProviderEntityMapping).
+enum EntityType {
+  TEAM
+  COMPETITION
+  SEASON
+  MATCH
+}
+
+/// Quality of the availability instant of a fact (spec section 2).
+enum TimestampQuality {
+  OBSERVED
+  PUBLISHED
+  ESTIMATED
+}
+
+enum CompetitionKind {
+  DOMESTIC_LEAGUE
+  CONTINENTAL_CLUB
+}
+
+enum CollectionKind {
+  LOCAL_FILE_IMPORT
+  API_SYNC
+}
+
+enum CollectionStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum MappingOrigin {
+  SEED
+  MANUAL_RESOLUTION
+}
+
+enum ResolutionStatus {
+  PENDING
+  RESOLVED
+  REJECTED
+}
+
+enum KickoffPrecision {
+  EXACT_TIME
+  DATE_ONLY
+}
+
+enum ScheduleStatus {
+  SCHEDULED
+  POSTPONED
+  SUSPENDED
+  CANCELLED
+}
+
+/// Official outcome of a match. Scores are regulation time (90 minutes, stoppage time included).
+enum ResultKind {
+  REGULATION_FINAL
+  ADMINISTRATIVE_AWARD
+  ABANDONED
+  CANCELLED
+}
+
+enum EligibilityReason {
+  REGULAR_RESULT
+  ADMINISTRATIVE_AWARD
+  ABANDONED
+  CANCELLED
+  REPLAYED
+  MANUAL_OVERRIDE
+}
+
+enum DecisionOrigin {
+  RULE
+  MANUAL
+}
+
+enum OperatorKind {
+  BOOKMAKER
+  PROVIDER_AGGREGATE
+}
+
+/// Market including its line: a different line is a different market, never comparable.
+enum Market {
+  MATCH_RESULT
+  OVER_UNDER_2_5
+  BTTS
+}
+
+enum Outcome {
+  HOME_WIN
+  DRAW
+  AWAY_WIN
+  OVER
+  UNDER
+  YES
+  NO
+}
+
+/// PROVIDER_GROUPED: outcomes delivered together by the provider, without a quote timestamp;
+/// never a proof of simultaneity nor of availability at a decision instant.
+/// TIMESTAMPED: outcomes quoted together at quotedAt.
+enum OddsSimultaneity {
+  PROVIDER_GROUPED
+  TIMESTAMPED
+}
+
+/// Phase as declared by the provider (e.g. CSV closing columns). Unverified by itself.
+enum DeclaredPricePhase {
+  NONE
+  PRE_CLOSING
+  CLOSING
+}
+
+enum RunKind {
+  BACKTEST
+  PRE_MATCH
+}
+
+enum ModelFamily {
+  POISSON
+  DIXON_COLES
+  ELO
+  MARKET_REFERENCE
+}
+
+// ---------------------------------------------------------------------------------------------
+// Providers and source provenance
+// ---------------------------------------------------------------------------------------------
+
+model Provider {
+  id        String   @id @default(uuid()) @db.Uuid
+  /// Internal code, e.g. FOOTBALL_DATA_CO_UK, FOOTBALL_DATA_ORG.
+  code      String   @unique
+  name      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  collections     SourceCollection[]
+  artifacts       SourceArtifact[]
+  mappings        ProviderEntityMapping[]
+  resolutionQueue IdentityResolutionQueue[]
+}
+
+/// One collection or import run (CLI execution, API synchronisation).
+model SourceCollection {
+  id          String           @id @default(uuid()) @db.Uuid
+  providerId  String           @db.Uuid
+  kind        CollectionKind
+  status      CollectionStatus
+  toolVersion String
+  startedAt   DateTime         @db.Timestamptz(3)
+  completedAt DateTime?        @db.Timestamptz(3)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
+
+  provider  Provider         @relation(fields: [providerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  artifacts SourceArtifact[]
+
+  @@index([providerId, startedAt])
+}
+
+/// Immutable bytes, content-addressed. collectedAt is the first collection of these bytes;
+/// re-importing identical bytes reuses the artifact and never moves collectedAt.
+model SourceArtifact {
+  id                 String            @id @default(uuid()) @db.Uuid
+  sha256             String            @unique @db.Char(64)
+  providerId         String            @db.Uuid
+  collectionId       String            @db.Uuid
+  originalName       String
+  mediaType          String
+  byteSize           Int
+  collectedAt        DateTime          @db.Timestamptz(3)
+  publishedAt        DateTime?         @db.Timestamptz(3)
+  publishedAtQuality TimestampQuality?
+  createdAt          DateTime          @default(now()) @db.Timestamptz(3)
+
+  provider         Provider                     @relation(fields: [providerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  collection       SourceCollection             @relation(fields: [collectionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  scheduleVersions MatchScheduleVersion[]
+  resultVersions   MatchResultVersion[]
+  marketSnapshots  MarketSnapshot[]
+  resolutionQueue  IdentityResolutionQueue[]
+  manifests        ExperimentManifestArtifact[]
+  // CHECK: sha256 ~ '^[0-9a-f]{64}$'; byteSize >= 0;
+  //        (publishedAt IS NULL) = (publishedAtQuality IS NULL); publishedAtQuality <> 'OBSERVED'.
+}
+
+// ---------------------------------------------------------------------------------------------
+// Internal identities
+// ---------------------------------------------------------------------------------------------
+
+/// The eight V1.0 competitions are declared in src/domain/competition/competition-catalog.ts
+/// and seeded here; historical ingestion enablement lives in that catalog, not in the database.
+model Competition {
+  id        String          @id @default(uuid()) @db.Uuid
+  /// Internal code: L1, LL, PL, SA, BUN, UCL, UEL, UECL. Never a provider code.
+  code      String          @unique
+  name      String
+  kind      CompetitionKind
+  createdAt DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime        @updatedAt @db.Timestamptz(3)
+
+  seasons  Season[]
+  aliases  CompetitionAlias[]
+  mappings ProviderEntityMapping[]
+}
+
+/// A season of one competition (e.g. L1 2024-2025).
+model Season {
+  id            String   @id @default(uuid()) @db.Uuid
+  competitionId String   @db.Uuid
+  /// Canonical label, e.g. "2024-2025".
+  label         String
+  startsOn      DateTime @db.Date
+  endsOn        DateTime @db.Date
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  competition  Competition             @relation(fields: [competitionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  affiliations TeamAffiliation[]
+  matches      Match[]
+  mappings     ProviderEntityMapping[]
+  // CHECK: startsOn <= endsOn.
+
+  @@unique([competitionId, label])
+}
+
+model Team {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  affiliations TeamAffiliation[]
+  aliases      TeamAlias[]
+  mappings     ProviderEntityMapping[]
+  homeMatches  Match[]                 @relation("HomeTeam")
+  awayMatches  Match[]                 @relation("AwayTeam")
+}
+
+/// Historical club / competition / season affiliation: a team belongs to a league season,
+/// resolved at match date, never from its current division.
+model TeamAffiliation {
+  id        String   @id @default(uuid()) @db.Uuid
+  teamId    String   @db.Uuid
+  seasonId  String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([teamId, seasonId])
+  @@index([seasonId])
+}
+
+/// Name variants used only to propose matches; never an automatic join.
+model TeamAlias {
+  id              String   @id @default(uuid()) @db.Uuid
+  teamId          String   @db.Uuid
+  alias           String
+  normalizedAlias String
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([teamId, normalizedAlias])
+  @@index([normalizedAlias])
+}
+
+model CompetitionAlias {
+  id              String   @id @default(uuid()) @db.Uuid
+  competitionId   String   @db.Uuid
+  alias           String
+  normalizedAlias String
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  competition Competition @relation(fields: [competitionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([competitionId, normalizedAlias])
+  @@index([normalizedAlias])
+}
+
+/// Provider identifier -> internal identity, with a validity period. Exactly one target FK is
+/// set, the one matching entityType.
+model ProviderEntityMapping {
+  id            String        @id @default(uuid()) @db.Uuid
+  providerId    String        @db.Uuid
+  entityType    EntityType
+  /// Provider identifier as delivered (numeric id, or exact team name for CSV sources).
+  externalId    String
+  teamId        String?       @db.Uuid
+  competitionId String?       @db.Uuid
+  seasonId      String?       @db.Uuid
+  matchId       String?       @db.Uuid
+  validFrom     DateTime      @db.Timestamptz(3)
+  validTo       DateTime?     @db.Timestamptz(3)
+  origin        MappingOrigin
+  note          String?
+  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime      @updatedAt @db.Timestamptz(3)
+
+  provider    Provider                  @relation(fields: [providerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  team        Team?                     @relation(fields: [teamId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  competition Competition?              @relation(fields: [competitionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  season      Season?                   @relation(fields: [seasonId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  match       Match?                    @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  resolutions IdentityResolutionQueue[]
+  // CHECK: exactly one of (teamId, competitionId, seasonId, matchId) is non-null and it matches
+  //        entityType; validTo IS NULL OR validTo > validFrom.
+  // EXCLUDE (btree_gist): no overlapping validity for the same (providerId, entityType, externalId).
+
+  @@unique([providerId, entityType, externalId, validFrom])
+  @@index([teamId])
+  @@index([competitionId])
+  @@index([seasonId])
+  @@index([matchId])
+}
+
+/// Every ambiguous or unknown provider identity lands here; prediction returns SKIP while an
+/// identity it needs is unresolved.
+model IdentityResolutionQueue {
+  id                String           @id @default(uuid()) @db.Uuid
+  providerId        String           @db.Uuid
+  entityType        EntityType
+  externalId        String
+  /// Deterministic context of the observation, e.g. "competition=L1;season=2024-2025".
+  scopeKey          String
+  observedName      String
+  /// Candidate internal ids proposed from aliases, never applied automatically.
+  candidates        Json
+  sourceArtifactId  String           @db.Uuid
+  status            ResolutionStatus
+  resolvedMappingId String?          @db.Uuid
+  resolutionNote    String?
+  resolvedAt        DateTime?        @db.Timestamptz(3)
+  createdAt         DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @db.Timestamptz(3)
+
+  provider        Provider               @relation(fields: [providerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceArtifact  SourceArtifact         @relation(fields: [sourceArtifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  resolvedMapping ProviderEntityMapping? @relation(fields: [resolvedMappingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // CHECK: status = 'RESOLVED' => resolvedMappingId IS NOT NULL AND resolvedAt IS NOT NULL;
+  //        status = 'PENDING'  => resolvedMappingId IS NULL AND resolvedAt IS NULL.
+
+  @@unique([providerId, entityType, externalId, scopeKey])
+  @@index([status])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Matches and immutable versions
+// ---------------------------------------------------------------------------------------------
+
+/// Stable match identity. Mutable facts (schedule, result, eligibility) live in append-only
+/// version tables; the current version is the highest version number.
+model Match {
+  id              String   @id @default(uuid()) @db.Uuid
+  seasonId        String   @db.Uuid
+  /// Competition stage, e.g. "REGULAR_SEASON", "LEAGUE_PHASE", "ROUND_OF_16_LEG_1".
+  stageCode       String
+  homeTeamId      String   @db.Uuid
+  awayTeamId      String   @db.Uuid
+  /// 0 for the original fixture, n for the n-th replay.
+  replaySequence  Int      @default(0)
+  replayOfMatchId String?  @db.Uuid
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  season              Season                    @relation(fields: [seasonId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  homeTeam            Team                      @relation("HomeTeam", fields: [homeTeamId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  awayTeam            Team                      @relation("AwayTeam", fields: [awayTeamId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  replayOf            Match?                    @relation("Replay", fields: [replayOfMatchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  replays             Match[]                   @relation("Replay")
+  scheduleVersions    MatchScheduleVersion[]
+  resultVersions      MatchResultVersion[]
+  eligibilityVersions MatchEligibilityVersion[]
+  marketSnapshots     MarketSnapshot[]
+  predictions         Prediction[]
+  mappings            ProviderEntityMapping[]
+  // CHECK: homeTeamId <> awayTeamId; replaySequence >= 0;
+  //        (replaySequence = 0) = (replayOfMatchId IS NULL).
+
+  @@unique([seasonId, stageCode, homeTeamId, awayTeamId, replaySequence])
+  @@index([homeTeamId])
+  @@index([awayTeamId])
+}
+
+/// Immutable schedule observation. availableAt is the effective availability instant computed by
+/// the domain from availabilityQuality (OBSERVED: artifact collectedAt; PUBLISHED: publishedAt;
+/// ESTIMATED: documented estimate).
+model MatchScheduleVersion {
+  id                  String           @id @default(uuid()) @db.Uuid
+  matchId             String           @db.Uuid
+  version             Int
+  /// Event instant. With DATE_ONLY precision: the date at 00:00 UTC, never usable for a lock.
+  scheduledKickoffAt  DateTime         @db.Timestamptz(3)
+  kickoffPrecision    KickoffPrecision
+  status              ScheduleStatus
+  isConfirmed         Boolean
+  isNeutralVenue      Boolean
+  publishedAt         DateTime?        @db.Timestamptz(3)
+  availableAt         DateTime         @db.Timestamptz(3)
+  availabilityQuality TimestampQuality
+  sourceArtifactId    String           @db.Uuid
+  createdAt           DateTime         @default(now()) @db.Timestamptz(3)
+
+  match          Match          @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceArtifact SourceArtifact @relation(fields: [sourceArtifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  predictions    Prediction[]
+  // CHECK: version >= 1; availabilityQuality = 'PUBLISHED' => publishedAt IS NOT NULL.
+  // TRIGGER: reject UPDATE and DELETE.
+
+  @@unique([matchId, version])
+  @@unique([matchId, sourceArtifactId])
+  @@index([matchId, availableAt])
+}
+
+/// Immutable result observation. Goals are regulation time (90 minutes incl. stoppage time).
+/// The kickoff instant is never a proof of availability: resultAvailableAt is.
+model MatchResultVersion {
+  id                        String           @id @default(uuid()) @db.Uuid
+  matchId                   String           @db.Uuid
+  version                   Int
+  kind                      ResultKind
+  homeGoals                 Int?
+  awayGoals                 Int?
+  publishedAt               DateTime?        @db.Timestamptz(3)
+  resultAvailableAt         DateTime         @db.Timestamptz(3)
+  resultAvailabilityQuality TimestampQuality
+  sourceArtifactId          String           @db.Uuid
+  createdAt                 DateTime         @default(now()) @db.Timestamptz(3)
+
+  match               Match                     @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceArtifact      SourceArtifact            @relation(fields: [sourceArtifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  eligibilityVersions MatchEligibilityVersion[]
+  // CHECK: version >= 1; goals >= 0;
+  //        kind IN ('REGULATION_FINAL','ADMINISTRATIVE_AWARD') <=> both goals NOT NULL;
+  //        resultAvailabilityQuality = 'PUBLISHED' => publishedAt IS NOT NULL.
+  // TRIGGER: reject UPDATE and DELETE.
+
+  @@unique([matchId, version])
+  @@unique([matchId, sourceArtifactId])
+  @@index([resultAvailableAt])
+}
+
+/// Immutable eligibility decision: four independent flags and the recorded reason.
+model MatchEligibilityVersion {
+  id                    String            @id @default(uuid()) @db.Uuid
+  matchId               String            @db.Uuid
+  version               Int
+  resultVersionId       String?           @db.Uuid
+  eligibleForRating     Boolean
+  eligibleForGoalModel  Boolean
+  eligibleForXgModel    Boolean
+  eligibleForEvaluation Boolean
+  reason                EligibilityReason
+  decidedBy             DecisionOrigin
+  ruleVersion           String
+  note                  String?
+  createdAt             DateTime          @default(now()) @db.Timestamptz(3)
+
+  match         Match               @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  resultVersion MatchResultVersion? @relation(fields: [resultVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // CHECK: version >= 1; decidedBy = 'MANUAL' => note IS NOT NULL.
+  // TRIGGER: reject UPDATE and DELETE; resultVersion.matchId = matchId.
+
+  @@unique([matchId, version])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Market prices
+// ---------------------------------------------------------------------------------------------
+
+/// Price source as an independent series: Bet365, Pinnacle, provider average. Never substituted
+/// for one another.
+model MarketOperator {
+  id        String       @id @default(uuid()) @db.Uuid
+  /// Internal code, e.g. BET365, PINNACLE, MARKET_AVERAGE.
+  code      String       @unique
+  name      String
+  kind      OperatorKind
+  createdAt DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime     @updatedAt @db.Timestamptz(3)
+
+  snapshots MarketSnapshot[]
+}
+
+/// Complete set of outcome prices of one operator, one market, for one match, from one artifact.
+/// Incomplete markets are not stored as snapshots; they are reported as missing coverage.
+model MarketSnapshot {
+  id               String             @id @default(uuid()) @db.Uuid
+  matchId          String             @db.Uuid
+  operatorId       String             @db.Uuid
+  market           Market
+  declaredPhase    DeclaredPricePhase
+  simultaneity     OddsSimultaneity
+  /// Operator quote instant (event time of the price). NULL iff PROVIDER_GROUPED.
+  quotedAt         DateTime?          @db.Timestamptz(3)
+  sourceArtifactId String             @db.Uuid
+  createdAt        DateTime           @default(now()) @db.Timestamptz(3)
+
+  match          Match                @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  operator       MarketOperator       @relation(fields: [operatorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceArtifact SourceArtifact       @relation(fields: [sourceArtifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  prices         MarketOutcomePrice[]
+  // CHECK: (simultaneity = 'TIMESTAMPED') = (quotedAt IS NOT NULL).
+  // TRIGGER: reject UPDATE and DELETE.
+
+  @@unique([sourceArtifactId, matchId, operatorId, market, declaredPhase])
+  @@index([matchId, market, operatorId])
+}
+
+model MarketOutcomePrice {
+  id          String   @id @default(uuid()) @db.Uuid
+  snapshotId  String   @db.Uuid
+  outcome     Outcome
+  /// Raw decimal odds as offered, exact (no float).
+  decimalOdds Decimal  @db.Decimal(10, 4)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  snapshot MarketSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // CHECK: decimalOdds > 1.
+  // TRIGGER: reject UPDATE and DELETE; outcome belongs to snapshot.market
+  //          (MATCH_RESULT: HOME_WIN/DRAW/AWAY_WIN; OVER_UNDER_2_5: OVER/UNDER; BTTS: YES/NO).
+
+  @@unique([snapshotId, outcome])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Experiments and predictions
+// ---------------------------------------------------------------------------------------------
+
+/// Immutable, content-addressed description of a run: code, model, configuration, dataset.
+model ExperimentManifest {
+  id               String   @id @default(uuid()) @db.Uuid
+  /// SHA-256 of the canonical manifest content.
+  manifestSha256   String   @unique @db.Char(64)
+  runKind          RunKind
+  /// Git commit of the engine code.
+  engineVersion    String
+  modelVersion     String
+  configSha256     String   @db.Char(64)
+  config           Json
+  datasetSha256    String   @db.Char(64)
+  /// Serialization convention of probabilities, e.g. "NUMBER_TO_STRING_ROUNDTRIP".
+  numberConvention String
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+
+  artifacts   ExperimentManifestArtifact[]
+  predictions Prediction[]
+  // TRIGGER: reject UPDATE and DELETE.
+}
+
+model ExperimentManifestArtifact {
+  manifestId String @db.Uuid
+  artifactId String @db.Uuid
+
+  manifest ExperimentManifest @relation(fields: [manifestId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  artifact SourceArtifact     @relation(fields: [artifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([manifestId, artifactId])
+  @@index([artifactId])
+}
+
+/// Immutable prediction computed at decision instant decisionAt against one schedule version.
+/// Probabilities are stored per market in typed 1:1 tables; a model only fills the markets it
+/// supports (Elo: match result only).
+model Prediction {
+  id                String      @id @default(uuid()) @db.Uuid
+  matchId           String      @db.Uuid
+  scheduleVersionId String      @db.Uuid
+  manifestId        String      @db.Uuid
+  model             ModelFamily
+  /// Variant within the manifest, deterministic, e.g. "horizon=H-10min;reference=BET365".
+  scopeKey          String
+  decisionAt        DateTime    @db.Timestamptz(3)
+  lockAt            DateTime    @db.Timestamptz(3)
+  createdAt         DateTime    @default(now()) @db.Timestamptz(3)
+
+  match           Match                  @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  scheduleVersion MatchScheduleVersion   @relation(fields: [scheduleVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  manifest        ExperimentManifest     @relation(fields: [manifestId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  matchResult     PredictionMatchResult?
+  overUnder25     PredictionOverUnder25?
+  btts            PredictionBtts?
+  // CHECK: decisionAt < lockAt.
+  // TRIGGER: reject UPDATE and DELETE; scheduleVersion.matchId = matchId;
+  //          at least one market row exists (deferred constraint trigger).
+
+  @@unique([manifestId, matchId, model, scopeKey, decisionAt])
+  @@index([matchId, decisionAt])
+}
+
+/// Probabilities are IEEE-754 doubles (round-trip exact with JS number).
+model PredictionMatchResult {
+  predictionId String @id @db.Uuid
+  homeWin      Float
+  draw         Float
+  awayWin      Float
+
+  prediction Prediction @relation(fields: [predictionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // CHECK: each in (0, 1]; abs(homeWin + draw + awayWin - 1) <= 1e-9.
+  // TRIGGER: reject UPDATE and DELETE.
+}
+
+model PredictionOverUnder25 {
+  predictionId String @id @db.Uuid
+  over         Float
+  under        Float
+
+  prediction Prediction @relation(fields: [predictionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // CHECK: each in (0, 1]; abs(over + under - 1) <= 1e-9.
+  // TRIGGER: reject UPDATE and DELETE.
+}
+
+model PredictionBtts {
+  predictionId String @id @db.Uuid
+  yes          Float
+  no           Float
+
+  prediction Prediction @relation(fields: [predictionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // CHECK: each in (0, 1]; abs(yes + no - 1) <= 1e-9.
+  // TRIGGER: reject UPDATE and DELETE.
+}
