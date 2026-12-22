@@ -24,6 +24,7 @@
         "engine:import-history": "ts-node --transpile-only src/interfaces/cli/import-history.ts",
         "engine:resolve-identities": "ts-node --transpile-only src/interfaces/cli/resolve-identities.ts",
         "engine:backtest-poisson": "ts-node --transpile-only src/interfaces/cli/backtest-poisson.ts",
+        "engine:compare-models": "ts-node --transpile-only src/interfaces/cli/compare-models.ts",
         "test:integration": "jest -c jest.integration.config.ts"
     },
     "dependencies": {

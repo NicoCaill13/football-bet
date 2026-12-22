@@ -1,0 +1,131 @@
+import { writeFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
+import { PrismaClient } from '.prisma/engine-client';
+import {
+  compareModels,
+  ComparisonReport,
+  ModelSummary,
+} from '../../application/comparison/compare-models';
+import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
+import {
+  PrismaBacktestDataSource,
+  PrismaMarketDataSource,
+  PrismaPredictionStore,
+} from '../../infrastructure/persistence/prisma-backtest-store';
+import { gitEngineVersion } from '../../infrastructure/version/git-engine-version';
+
+const f = (v: number | null | undefined, d = 4) =>
+  v === null || v === undefined ? 'null' : v.toFixed(d);
+const ll = (m: ModelSummary) =>
+  `${f(m.matchResult.logLoss)} ${f(m.overUnder25?.logLoss ?? null)} ${f(m.btts?.logLoss ?? null)}`;
+
+function print(r: ComparisonReport): void {
+  console.log(`Comparison ${r.version} | engine ${r.engineVersion}`);
+  console.log(`Dataset ${r.datasetSha256} | config ${r.configSha256}`);
+  console.log(
+    `STRICT perimeter admissible: ${r.strictPerimeter.admissible} (${r.strictPerimeter.note})`,
+  );
+  for (const s of r.selections) {
+    console.log(
+      `Selected @${s.horizonMinutes}min: Poisson ${JSON.stringify(s.poisson.config)} | DC ${JSON.stringify(
+        s.dixonColes.config,
+      )} | Elo ${JSON.stringify(s.elo.config)} | prior ablation (validation) without=${f(
+        s.promotedPriorAblation.bestWithout,
+      )} with=${f(s.promotedPriorAblation.bestWith)}`,
+    );
+  }
+  for (const h of r.horizons) {
+    console.log('');
+    console.log(
+      `Horizon ${h.horizonMinutes}min${h.principal ? ' (principal)' : ''}: constant perimeter ${h.perimeter} test matches. Log-Loss 1X2 O/U2.5 BTTS`,
+    );
+    for (const [code, models] of Object.entries(h.byCompetition)) {
+      for (const [m, s] of Object.entries(models)) {
+        console.log(
+          `  ${code.padEnd(4)} ${m.padEnd(17)} n=${String(s.count).padEnd(5)} ${ll(s)}`,
+        );
+      }
+    }
+    for (const [m, s] of Object.entries(h.overall)) {
+      console.log(
+        `  ALL  ${m.padEnd(17)} n=${String(s.count).padEnd(5)} ${ll(s)}`,
+      );
+    }
+    for (const [k, p] of Object.entries(h.paired)) {
+      console.log(
+        `  paired ${k.padEnd(30)} mean=${f(p.meanDifference, 5)} se=${f(p.standardError, 5)} z=${f(p.z, 2)}`,
+      );
+    }
+    for (const m of h.market) {
+      const vs = Object.entries(m.vs)
+        .map(([k, v]) => `${k}=${f(v.modelLogLoss)} (z=${f(v.paired.z, 2)})`)
+        .join(' ');
+      console.log(
+        `  market ${m.operator}/${m.market}/${m.phase} n=${m.count} invalid=${m.invalid} market=${f(m.marketLogLoss)} ${vs}`,
+      );
+    }
+    for (const e of h.effectiveSampleSize) {
+      console.log(
+        `  Neff>=${e.threshold}: coverage ${f(e.coverage, 3)} Poisson ${ll(e.poisson)}`,
+      );
+    }
+    const a = h.promotedPriorAblationTest;
+    console.log(
+      `  promoted prior (test): selected=${a.selectedPrior} n=${a.count} selected=${f(a.selected)} flipped=${f(a.flipped)}`,
+    );
+    console.log(
+      `  rho: fits=${h.rho.fits} status=${JSON.stringify(h.rho.status)} failures=${JSON.stringify(
+        h.rho.failures,
+      )} clamped=${f(h.rho.clampedShare, 3)} atBound=${f(h.rho.atBoundShare, 3)} q[0,.1,.5,.9,1]=${h.rho.estimatedRhoQuantiles
+        .map((v) => f(v, 4))
+        .join(',')}`,
+    );
+  }
+  console.log('');
+  console.log(`Manifests ${JSON.stringify(r.manifests)}`);
+  console.log(`Persisted ${JSON.stringify(r.persisted)}`);
+  for (const n of r.notes) console.log(`Note: ${n}`);
+}
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    options: {
+      report: { type: 'string' },
+      'rho-trace': { type: 'string' },
+      'no-persist': { type: 'boolean', default: false },
+    },
+  });
+  const prisma = new PrismaClient();
+  try {
+    const { report, rhoTraces } = await compareModels({
+      source: new PrismaBacktestDataSource(prisma),
+      markets: new PrismaMarketDataSource(prisma),
+      store: new PrismaPredictionStore(prisma),
+      hasher: new Sha256Hasher(),
+      engineVersion: gitEngineVersion(),
+      persist: !values['no-persist'],
+      onProgress: (m) => process.stderr.write(`${m}\n`),
+    });
+    print(report);
+    if (values.report) {
+      writeFileSync(values.report, JSON.stringify(report, null, 2));
+      console.log(`JSON report written to ${values.report}`);
+    }
+    if (values['rho-trace']) {
+      writeFileSync(
+        values['rho-trace'],
+        rhoTraces.map((t) => JSON.stringify(t)).join('\n') + '\n',
+      );
+      console.log(
+        `Rho trace (${rhoTraces.length} lines) written to ${values['rho-trace']}`,
+      );
+    }
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+main().catch((e: unknown) => {
+  console.error(e instanceof Error ? e.message : e);
+  process.exitCode = 1;
+});

@@ -44,6 +44,7 @@ export interface LeagueMatchRecord {
   readonly result:
     (Timed & { readonly homeGoals: number; readonly awayGoals: number }) | null;
   readonly eligibleForGoalModel: boolean;
+  readonly eligibleForRating: boolean;
   readonly eligibleForEvaluation: boolean;
 }
 
@@ -52,7 +53,10 @@ export interface LeagueMatchRecord {
  * quality is never admitted. Admission at T is then exactly "effective <= T", which makes the
  * admitted set a prefix of the records sorted by this instant.
  */
-function effectiveInstant(t: Timed, mode: AvailabilityMode): Instant | null {
+export function effectiveInstant(
+  t: Timed,
+  mode: AvailabilityMode,
+): Instant | null {
   const probe = checkAvailability(t, t.availableAt, mode);
   if (!probe.ok && probe.error === 'QUALITY_NOT_ADMITTED') return null;
   return t.availabilityQuality === 'OBSERVED'
@@ -118,6 +122,10 @@ export interface InformationSet {
   readonly build: () => {
     readonly teamIds: readonly string[];
     readonly problem: FitProblem;
+    /** Admitted training records, aligned with problem.matches. */
+    readonly admitted: readonly LeagueMatchRecord[];
+    /** Schedules of any season known at T (league membership, e.g. promoted teams). */
+    readonly knownSchedules: readonly LeagueMatchRecord[];
   };
 }
 
@@ -183,6 +191,10 @@ export function informationAt(
     return {
       teamIds,
       problem: { teamCount: teamIds.length, matches, nu: config.nu },
+      admitted,
+      knownSchedules: timeline.schedules
+        .slice(0, nSchedules)
+        .map((e) => e.record),
     };
   };
   return { key, build };

@@ -30,13 +30,39 @@ export interface ManifestRecord {
   readonly artifactIds: readonly string[];
 }
 
+export type PredictionModel = 'POISSON' | 'DIXON_COLES' | 'ELO';
+
+/** 1X2 only (Elo never predicts Over/Under or BTTS). */
+export interface MatchResultProbabilities {
+  readonly homeWin: number;
+  readonly draw: number;
+  readonly awayWin: number;
+}
+
 export interface PredictionRecord {
   readonly matchId: string;
   readonly scheduleVersionId: string;
   readonly scopeKey: string;
   readonly decisionAt: Instant;
   readonly lockAt: Instant;
-  readonly probabilities: MarketProbabilities;
+  readonly probabilities: MarketProbabilities | MatchResultProbabilities;
+}
+
+export type MarketCode = 'MATCH_RESULT' | 'OVER_UNDER_2_5' | 'BTTS';
+
+/** One complete-or-partial bookmaker market as stored (provider-grouped, never timestamped). */
+export interface MarketQuote {
+  readonly operator: string;
+  readonly market: MarketCode;
+  readonly phase: string;
+  readonly prices: Readonly<Record<string, number>>;
+}
+
+export interface MarketDataSource {
+  /** Quotes by matchId for one competition. */
+  loadMarketQuotes(
+    competitionCode: string,
+  ): Promise<ReadonlyMap<string, readonly MarketQuote[]>>;
 }
 
 export interface PredictionStore {
@@ -46,6 +72,7 @@ export interface PredictionStore {
   savePredictions(
     manifestId: string,
     predictions: readonly PredictionRecord[],
+    model?: PredictionModel,
   ): Promise<{ readonly inserted: number; readonly existing: number }>;
 }
 

@@ -11,30 +11,62 @@ export interface MarketScores {
   readonly btts: { readonly logLoss: number; readonly brier: number };
 }
 
+export interface Score {
+  readonly logLoss: number;
+  readonly brier: number;
+}
+
+/** 1X2 score (multiclass Brier) of a home / draw / away distribution. */
+export function scoreMatchResult(
+  p: {
+    readonly homeWin: number;
+    readonly draw: number;
+    readonly awayWin: number;
+  },
+  homeGoals: number,
+  awayGoals: number,
+): Score {
+  const h = homeGoals > awayGoals ? 1 : 0;
+  const d = homeGoals === awayGoals ? 1 : 0;
+  const a = homeGoals < awayGoals ? 1 : 0;
+  const observed = h ? p.homeWin : d ? p.draw : p.awayWin;
+  return {
+    logLoss: -Math.log(observed),
+    brier: (p.homeWin - h) ** 2 + (p.draw - d) ** 2 + (p.awayWin - a) ** 2,
+  };
+}
+
+/** Binary score on the "over" / "yes" outcome probability. */
+export function scoreBinary(
+  pYes: number,
+  pNo: number,
+  observedYes: boolean,
+): Score {
+  const o = observedYes ? 1 : 0;
+  return {
+    logLoss: -Math.log(observedYes ? pYes : pNo),
+    brier: (pYes - o) ** 2,
+  };
+}
+
+export const isOver25 = (homeGoals: number, awayGoals: number): boolean =>
+  homeGoals + awayGoals >= 3;
+export const isBttsYes = (homeGoals: number, awayGoals: number): boolean =>
+  homeGoals >= 1 && awayGoals >= 1;
+
 export function scorePrediction(
   p: MarketProbabilities,
   homeGoals: number,
   awayGoals: number,
 ): MarketScores {
-  const h = homeGoals > awayGoals ? 1 : 0;
-  const d = homeGoals === awayGoals ? 1 : 0;
-  const a = homeGoals < awayGoals ? 1 : 0;
-  const over = homeGoals + awayGoals >= 3 ? 1 : 0;
-  const yes = homeGoals >= 1 && awayGoals >= 1 ? 1 : 0;
-  const observed1x2 = h ? p.homeWin : d ? p.draw : p.awayWin;
   return {
-    matchResult: {
-      logLoss: -Math.log(observed1x2),
-      brier: (p.homeWin - h) ** 2 + (p.draw - d) ** 2 + (p.awayWin - a) ** 2,
-    },
-    overUnder25: {
-      logLoss: -Math.log(over ? p.over25 : p.under25),
-      brier: (p.over25 - over) ** 2,
-    },
-    btts: {
-      logLoss: -Math.log(yes ? p.bttsYes : p.bttsNo),
-      brier: (p.bttsYes - yes) ** 2,
-    },
+    matchResult: scoreMatchResult(p, homeGoals, awayGoals),
+    overUnder25: scoreBinary(
+      p.over25,
+      p.under25,
+      isOver25(homeGoals, awayGoals),
+    ),
+    btts: scoreBinary(p.bttsYes, p.bttsNo, isBttsYes(homeGoals, awayGoals)),
   };
 }
 
