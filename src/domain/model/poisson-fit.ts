@@ -39,7 +39,10 @@ export interface FitMatch {
   readonly away: number;
   readonly homeGoals: number;
   readonly awayGoals: number;
-  /** Time-decay weight in (0, 1]. */
+  /**
+   * Match weight > 0: time decay in (0, 1], multiplied by a temporal-bootstrap block multiplicity
+   * (a positive integer) when resampling. Matches of multiplicity 0 are left out by the caller.
+   */
   readonly weight: number;
 }
 
@@ -231,7 +234,7 @@ function validate(problem: FitProblem): FitError | null {
       m.home === m.away ||
       !goalsOk(m.homeGoals) ||
       !goalsOk(m.awayGoals) ||
-      !(m.weight > 0 && m.weight <= 1)
+      !(m.weight > 0 && Number.isFinite(m.weight))
     ) {
       return 'INVALID_INPUT';
     }

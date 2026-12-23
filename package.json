@@ -28,6 +28,8 @@
         "engine:sync-fixtures": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/sync-fixtures.ts",
         "engine:predict-upcoming": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/predict-upcoming.ts",
         "engine:report": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/report.ts",
+        "engine:bootstrap": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/bootstrap.ts",
+        "engine:simulate": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/simulate.ts",
         "test:integration": "jest -c jest.integration.config.ts"
     },
     "dependencies": {

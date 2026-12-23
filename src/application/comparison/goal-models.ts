@@ -91,6 +91,11 @@ export function runGoalModels(input: {
   readonly config: GoalModelConfig;
   readonly horizonsMinutes: readonly number[];
   readonly seasons: ReadonlySet<string>;
+  /**
+   * Temporal bootstrap: multiplicity of each admitted training record (its week drawn k times
+   * multiplies its weight by k; k = 0 leaves it out). Default: 1 for every record.
+   */
+  readonly multiplicity?: (record: LeagueMatchRecord) => number;
 }): { rows: Map<number, GoalRow[]>; diagnostics: GoalRunDiagnostics } {
   const { timeline, config } = input;
   const fitConfig = { xiPerDay: xiOf(config), nu: config.nu };
@@ -121,7 +126,11 @@ export function runGoalModels(input: {
       );
       let entry = cache.get(info.key);
       if (!entry) {
-        entry = fitEntry(info.build(), target.seasonLabel, config);
+        entry = fitEntry(
+          resample(info.build(), input.multiplicity),
+          target.seasonLabel,
+          config,
+        );
         cache.set(info.key, entry);
         if (entry.fitError) {
           fitFailures[entry.fitError] = (fitFailures[entry.fitError] ?? 0) + 1;
@@ -198,6 +207,26 @@ export function runGoalModels(input: {
       skipped,
     },
   };
+}
+
+type Built = ReturnType<ReturnType<typeof informationAt>['build']>;
+
+/** Applies block multiplicities to the admitted matches; dates, order and decay are kept. */
+function resample(
+  built: Built,
+  multiplicity: ((record: LeagueMatchRecord) => number) | undefined,
+): Built {
+  if (!multiplicity) return built;
+  const admitted: LeagueMatchRecord[] = [];
+  const matches: (typeof built.problem.matches)[number][] = [];
+  built.admitted.forEach((r, i) => {
+    const k = multiplicity(r);
+    if (k <= 0) return;
+    admitted.push(r);
+    const m = built.problem.matches[i];
+    matches.push({ ...m, weight: m.weight * k });
+  });
+  return { ...built, admitted, problem: { ...built.problem, matches } };
 }
 
 function fitEntry(

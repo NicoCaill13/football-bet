@@ -259,7 +259,15 @@ describe('fitPoisson: guards and determinism', () => {
         nu: 0.01,
       });
     expect(bad({ weight: 0 })).toEqual({ ok: false, error: 'INVALID_INPUT' });
-    expect(bad({ weight: 1.5 })).toEqual({ ok: false, error: 'INVALID_INPUT' });
+    expect(bad({ weight: Infinity })).toEqual({
+      ok: false,
+      error: 'INVALID_INPUT',
+    });
+    // Bootstrap multiplicities raise weights above 1: accepted.
+    expect(bad({ weight: 1.5 })).not.toEqual({
+      ok: false,
+      error: 'INVALID_INPUT',
+    });
     expect(bad({ home: 9 })).toEqual({ ok: false, error: 'INVALID_INPUT' });
     expect(bad({ away: base[0].home })).toEqual({
       ok: false,
