@@ -23,10 +23,6 @@ import {
   poissonScoreMatrix,
   RESIDUAL_MASS_LIMIT,
 } from '../../domain/model/score-matrix';
-import {
-  canonicalJson,
-  NUMBER_CONVENTION,
-} from '../../domain/shared/canonical-json';
 import { AvailabilityMode } from '../../domain/temporal/availability';
 import {
   BacktestDataSource,
@@ -35,6 +31,7 @@ import {
   PredictionRecord,
   PredictionStore,
 } from '../ports/backtest-store';
+import { buildManifest } from '../manifests/manifest-builder';
 
 export const POISSON_MODEL_VERSION = 'poisson-independent-v1';
 
@@ -245,31 +242,16 @@ export async function runPoissonBacktest(deps: {
     perimeters: PERIMETERS.map((p) => p.name),
     priorCentre: 'NEUTRAL_ZERO',
   };
-  const configSha256 = deps.hasher.sha256(canonicalJson(fullConfig));
-  const datasetSha256 = deps.hasher.sha256(
-    canonicalJson(
-      datasets.map((d) => ({
-        competition: d.competitionCode,
-        versions: d.versionEntries,
-        artifacts: d.artifactSha256,
-      })),
-    ),
-  );
-  const manifestBody = {
-    runKind: 'BACKTEST' as const,
+  const manifest = buildManifest({
+    runKind: 'BACKTEST',
     engineVersion: deps.engineVersion,
     modelVersion: POISSON_MODEL_VERSION,
-    configSha256,
-    datasetSha256,
-    numberConvention: NUMBER_CONVENTION,
-  };
-  const manifestSha256 = deps.hasher.sha256(canonicalJson(manifestBody));
-  const manifestId = await deps.store.saveManifest({
-    ...manifestBody,
-    manifestSha256,
     config: fullConfig,
-    artifactIds: [...new Set(datasets.flatMap((d) => d.artifactIds))].sort(),
+    datasets,
+    hasher: deps.hasher,
   });
+  const { manifestSha256, configSha256, datasetSha256 } = manifest;
+  const manifestId = await deps.store.saveManifest(manifest);
 
   const leagues: LeagueReport[] = [];
   let inserted = 0;

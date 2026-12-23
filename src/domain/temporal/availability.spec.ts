@@ -288,3 +288,49 @@ describe('filterAvailable', () => {
     ).toBe(true);
   });
 });
+
+describe('PRODUCTION mode', () => {
+  const T = at(15, 55);
+
+  it('admits any quality collected and available by T', () => {
+    for (const q of ['OBSERVED', 'PUBLISHED', 'ESTIMATED'] as const) {
+      expect(
+        checkAvailability(rec(q, at(9, 0), at(10, 0)), T, 'PRODUCTION'),
+      ).toEqual({
+        ok: true,
+        value: true,
+      });
+    }
+  });
+
+  it('refuses an ESTIMATED or PUBLISHED record collected after T, even if available before', () => {
+    for (const q of ['PUBLISHED', 'ESTIMATED'] as const) {
+      expect(
+        checkAvailability(rec(q, at(16, 0), at(10, 0)), T, 'PRODUCTION'),
+      ).toEqual({
+        ok: false,
+        error: 'COLLECTED_AFTER_DECISION',
+      });
+    }
+  });
+
+  it('refuses a record available after T, even if collected before', () => {
+    expect(
+      checkAvailability(
+        rec('ESTIMATED', at(9, 0), at(17, 30)),
+        T,
+        'PRODUCTION',
+      ),
+    ).toEqual({ ok: false, error: 'AVAILABLE_AFTER_DECISION' });
+  });
+
+  it('leaves the other modes unchanged for a late collection of estimated data', () => {
+    expect(
+      checkAvailability(
+        rec('ESTIMATED', at(16, 0), at(10, 0)),
+        T,
+        'ESTIMATED_SIMULATION',
+      ).ok,
+    ).toBe(true);
+  });
+});

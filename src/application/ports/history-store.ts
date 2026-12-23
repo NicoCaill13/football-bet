@@ -102,6 +102,15 @@ export interface HistoryUnitOfWork extends IdentityStore {
     readonly homeTeamId: TeamId;
     readonly awayTeamId: TeamId;
   }): Promise<MatchId>;
+  /**
+   * Exact provider match id -> engine match link (idempotent). Returns the match currently
+   * linked to that provider id; a different one than `matchId` is a conflict for the caller.
+   */
+  linkMatch(input: {
+    readonly providerId: ProviderId;
+    readonly externalId: string;
+    readonly matchId: MatchId;
+  }): Promise<MatchId>;
   insertScheduleVersion(input: {
     readonly matchId: MatchId;
     readonly version: number;
@@ -150,6 +159,8 @@ export interface HistoryStore {
     readonly providerId: ProviderId;
     readonly toolVersion: string;
     readonly startedAt: Instant;
+    /** Defaults to LOCAL_FILE_IMPORT. */
+    readonly kind?: 'LOCAL_FILE_IMPORT' | 'API_SYNC';
   }): Promise<CollectionId>;
   closeCollection(
     collectionId: CollectionId,
