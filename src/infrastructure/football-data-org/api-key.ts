@@ -1,22 +1,13 @@
-import { readFileSync } from 'node:fs';
-
 /**
- * Reads the football-data.org API key from FOOTBALL_DATA_ORG_API_KEY, or from the file named by
- * FOOTBALL_DATA_ORG_API_KEY_FILE (outside the repository). The key is never printed; errors
- * never contain it.
+ * Reads the football-data.org API key from FOOTBALL_DATA_ORG_API_KEY (local, unversioned .env,
+ * loaded by the npm scripts). The key is never printed; errors never contain it.
  */
 export function readFootballDataOrgApiKey(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const direct = env.FOOTBALL_DATA_ORG_API_KEY?.trim();
-  if (direct) return direct;
-  const file = env.FOOTBALL_DATA_ORG_API_KEY_FILE;
-  if (file) {
-    const fromFile = readFileSync(file, 'utf8').trim();
-    if (fromFile) return fromFile;
-    throw new Error('FOOTBALL_DATA_ORG_API_KEY_FILE points to an empty file.');
-  }
+  const key = env.FOOTBALL_DATA_ORG_API_KEY?.trim();
+  if (key) return key;
   throw new Error(
-    'Set FOOTBALL_DATA_ORG_API_KEY or FOOTBALL_DATA_ORG_API_KEY_FILE (key never displayed).',
+    'Set FOOTBALL_DATA_ORG_API_KEY in .env (see .env.example); the key is never displayed.',
   );
 }

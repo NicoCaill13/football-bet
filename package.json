@@ -21,11 +21,11 @@
         "engine:migrate:dev": "prisma migrate dev --schema prisma/engine/schema.prisma",
         "engine:migrate:deploy": "prisma migrate deploy --schema prisma/engine/schema.prisma",
         "engine:migrate:status": "prisma migrate status --schema prisma/engine/schema.prisma",
-        "engine:import-history": "ts-node --transpile-only src/interfaces/cli/import-history.ts",
-        "engine:resolve-identities": "ts-node --transpile-only src/interfaces/cli/resolve-identities.ts",
-        "engine:backtest-poisson": "ts-node --transpile-only src/interfaces/cli/backtest-poisson.ts",
-        "engine:compare-models": "ts-node --transpile-only src/interfaces/cli/compare-models.ts",
-        "engine:sync-fixtures": "ts-node --transpile-only src/interfaces/cli/sync-fixtures.ts",
+        "engine:import-history": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/import-history.ts",
+        "engine:resolve-identities": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/resolve-identities.ts",
+        "engine:backtest-poisson": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/backtest-poisson.ts",
+        "engine:compare-models": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/compare-models.ts",
+        "engine:sync-fixtures": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/sync-fixtures.ts",
         "test:integration": "jest -c jest.integration.config.ts"
     },
     "dependencies": {

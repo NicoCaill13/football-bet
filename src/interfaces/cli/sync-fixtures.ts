@@ -15,7 +15,7 @@ import { resourceReport } from './resource-report';
 
 const USAGE = `Usage: sync-fixtures [--competitions FL1,PD,PL,SA,BL1,CL] [--seasons 2026] [--report <file.json>]
 Pre-match calendars and finished results from football-data.org (free tier, no live endpoint).
-Requires ENGINE_DATABASE_URL and FOOTBALL_DATA_ORG_API_KEY or FOOTBALL_DATA_ORG_API_KEY_FILE.
+Requires ENGINE_DATABASE_URL and FOOTBALL_DATA_ORG_API_KEY (loaded from .env).
 Default season: the season containing today (July to June).`;
 
 async function main(): Promise<void> {
