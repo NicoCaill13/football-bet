@@ -241,12 +241,37 @@ describe('compareModels (in-memory, synthetic league)', () => {
   it('compares each market series on its own subset without substitution', async () => {
     const { out } = await run();
     const lines = out.report.horizons[0].market;
-    const bet365 = lines.find((l) => l.operator === 'BET365');
-    const pinnacle = lines.find((l) => l.operator === 'PINNACLE');
+    const bet365 = lines.find(
+      (l) => l.operator === 'BET365' && l.method === 'MULTIPLICATIVE',
+    );
+    const pinnacle = lines.find(
+      (l) => l.operator === 'PINNACLE' && l.method === 'MULTIPLICATIVE',
+    );
     expect(bet365!.count).toBe(out.report.horizons[0].perimeter);
     expect(pinnacle!.count).toBe(0);
     expect(pinnacle!.invalid).toBe(out.report.horizons[0].perimeter);
     expect(pinnacle!.marketLogLoss).toBeNull();
+  });
+
+  it('compares additive, Power and Shin to the multiplicative reference, per series', async () => {
+    const { out } = await run();
+    const lines = out.report.horizons[0].market.filter(
+      (l) => l.operator === 'BET365',
+    );
+    expect(lines.map((l) => l.method)).toEqual([
+      'MULTIPLICATIVE',
+      'ADDITIVE',
+      'POWER',
+      'SHIN',
+    ]);
+    const [reference, ...alternatives] = lines;
+    expect(reference.vsMultiplicative).toBeNull();
+    for (const l of alternatives) {
+      expect(l.count + l.invalid).toBe(reference.count + reference.invalid);
+      expect(l.vsMultiplicative!.count).toBe(l.count);
+      expect(l.marketLogLoss).not.toBe(reference.marketLogLoss);
+    }
+    expect(out.report.marginRemovalVersion).toBe('margin-removal-v2');
   });
 
   it('persists one manifest per model; Elo predictions carry only 1X2', async () => {

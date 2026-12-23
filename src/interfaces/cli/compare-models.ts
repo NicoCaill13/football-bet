@@ -66,8 +66,12 @@ function print(r: ComparisonReport): void {
       const vs = Object.entries(m.vs)
         .map(([k, v]) => `${k}=${f(v.modelLogLoss)} (z=${f(v.paired.z, 2)})`)
         .join(' ');
+      const ref =
+        m.vsMultiplicative === null
+          ? ''
+          : ` vsMult=${f(m.vsMultiplicative.meanDifference, 5)} (z=${f(m.vsMultiplicative.z, 2)})`;
       console.log(
-        `  market ${m.operator}/${m.market}/${m.phase} n=${m.count} invalid=${m.invalid} market=${f(m.marketLogLoss)} ${vs}`,
+        `  market ${m.operator}/${m.market}/${m.phase}/${m.method} n=${m.count} invalid=${m.invalid} market=${f(m.marketLogLoss)}${ref} ${vs}`,
       );
     }
     for (const e of h.effectiveSampleSize) {

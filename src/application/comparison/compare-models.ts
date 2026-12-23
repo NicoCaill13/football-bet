@@ -10,7 +10,12 @@ import {
   weekBlock,
 } from '../../domain/evaluation/paired-comparison';
 import { buildScopeKey } from '../../domain/identity/identity-resolution';
-import { removeMarginMultiplicative } from '../../domain/market/margin-removal';
+import {
+  MARGIN_METHODS,
+  MARGIN_REMOVAL_VERSION,
+  MarginMethod,
+  removeMargin,
+} from '../../domain/market/margin-removal';
 import {
   buildLeagueTimeline,
   decisionFor,
@@ -49,7 +54,7 @@ import { EloRow, EloSkips, runElo } from './elo-model';
 import { GoalModelConfig, GoalRow, runGoalModels } from './goal-models';
 
 // v2: constant validation perimeter for grid selection, Elo skips reported.
-export const COMPARISON_VERSION = 'champion-challenger-v2';
+export const COMPARISON_VERSION = 'champion-challenger-v3';
 const MODE = 'ESTIMATED_SIMULATION' as const;
 
 export interface ComparisonConfig {
@@ -206,9 +211,14 @@ export interface MarketReferenceLine {
   readonly operator: string;
   readonly market: 'MATCH_RESULT' | 'OVER_UNDER_2_5';
   readonly phase: string;
+  /** Margin removal method; MULTIPLICATIVE is the reference. */
+  readonly method: MarginMethod;
   readonly count: number;
+  /** Quotes of this series rejected for this method (input or distribution). */
   readonly invalid: number;
   readonly marketLogLoss: number | null;
+  /** Paired loss difference (method - MULTIPLICATIVE) on matches valid for both; null for the reference. */
+  readonly vsMultiplicative: PairedComparison | null;
   readonly vs: Readonly<
     Record<
       string,
@@ -258,6 +268,7 @@ export interface HorizonComparison {
 
 export interface ComparisonReport {
   readonly version: string;
+  readonly marginRemovalVersion: string;
   readonly engineVersion: string;
   readonly datasetSha256: string;
   readonly configSha256: string;
@@ -727,78 +738,101 @@ export async function compareModels(deps: {
     }
     const market: MarketReferenceLine[] = [...series.entries()]
       .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([, s]) => {
+      .flatMap(([, s]) => {
         const outcomes =
           s.market === 'MATCH_RESULT'
             ? ['HOME_WIN', 'DRAW', 'AWAY_WIN']
             : ['OVER', 'UNDER'];
-        const marketLoss = new Map<string, number>();
-        let invalid = 0;
-        for (const id of perimeterIds) {
-          const q = (leagues.get(codeOf.get(id)!)!.quotes.get(id) ?? []).find(
-            (x) =>
-              x.operator === s.operator &&
-              x.market === s.market &&
-              x.phase === s.phase,
-          );
-          if (!q) continue;
-          const ref = removeMarginMultiplicative(
-            outcomes.map((o) => q.prices[o]),
-            outcomes.length,
-          );
-          if (!ref.ok) {
-            invalid += 1;
-            continue;
+        const lossByMethod = new Map<MarginMethod, Map<string, number>>();
+        const invalidByMethod = new Map<MarginMethod, number>();
+        for (const method of MARGIN_METHODS) {
+          const marketLoss = new Map<string, number>();
+          let invalid = 0;
+          for (const id of perimeterIds) {
+            const q = (leagues.get(codeOf.get(id)!)!.quotes.get(id) ?? []).find(
+              (x) =>
+                x.operator === s.operator &&
+                x.market === s.market &&
+                x.phase === s.phase,
+            );
+            if (!q) continue;
+            const ref = removeMargin(
+              method,
+              outcomes.map((o) => q.prices[o]),
+              outcomes.length,
+            );
+            if (!ref.ok) {
+              invalid += 1;
+              continue;
+            }
+            const row = pIdx.get(id)!.row;
+            const q3 = ref.value.probabilities;
+            const sc =
+              s.market === 'MATCH_RESULT'
+                ? scoreMatchResult(
+                    { homeWin: q3[0], draw: q3[1], awayWin: q3[2] },
+                    row.homeGoals,
+                    row.awayGoals,
+                  )
+                : scoreBinary(
+                    q3[0],
+                    q3[1],
+                    isOver25(row.homeGoals, row.awayGoals),
+                  );
+            marketLoss.set(id, sc.logLoss);
           }
-          const row = pIdx.get(id)!.row;
-          const q3 = ref.value.probabilities;
-          const sc =
-            s.market === 'MATCH_RESULT'
-              ? scoreMatchResult(
-                  { homeWin: q3[0], draw: q3[1], awayWin: q3[2] },
-                  row.homeGoals,
-                  row.awayGoals,
-                )
-              : scoreBinary(
-                  q3[0],
-                  q3[1],
-                  isOver25(row.homeGoals, row.awayGoals),
-                );
-          marketLoss.set(id, sc.logLoss);
+          lossByMethod.set(method, marketLoss);
+          invalidByMethod.set(method, invalid);
         }
-        const ids = [...marketLoss.keys()].sort();
+        const reference = lossByMethod.get('MULTIPLICATIVE')!;
         const vsModels: Model[] =
           s.market === 'MATCH_RESULT'
             ? ['POISSON', 'DIXON_COLES', 'ELO']
             : ['POISSON', 'DIXON_COLES'];
         const field =
           s.market === 'MATCH_RESULT' ? 'matchResult' : 'overUnder25';
-        const vs = Object.fromEntries(
-          vsModels.map((m) => [
-            m,
-            {
-              modelLogLoss: mean(
-                ids.map((id) => scoredBy[m].get(id)![field]!.logLoss),
-              ),
-              paired: comparePaired(
-                ids.map((id) => ({
-                  block: blockOf.get(id)!,
-                  lossA: scoredBy[m].get(id)![field]!.logLoss,
-                  lossB: marketLoss.get(id)!,
-                })),
-              ),
-            },
-          ]),
-        );
-        return {
-          operator: s.operator,
-          market: s.market,
-          phase: s.phase,
-          count: ids.length,
-          invalid,
-          marketLogLoss: mean(ids.map((id) => marketLoss.get(id)!)),
-          vs,
-        };
+        return MARGIN_METHODS.map((method) => {
+          const marketLoss = lossByMethod.get(method)!;
+          const ids = [...marketLoss.keys()].sort();
+          const vs = Object.fromEntries(
+            vsModels.map((m) => [
+              m,
+              {
+                modelLogLoss: mean(
+                  ids.map((id) => scoredBy[m].get(id)![field]!.logLoss),
+                ),
+                paired: comparePaired(
+                  ids.map((id) => ({
+                    block: blockOf.get(id)!,
+                    lossA: scoredBy[m].get(id)![field]!.logLoss,
+                    lossB: marketLoss.get(id)!,
+                  })),
+                ),
+              },
+            ]),
+          );
+          const both = ids.filter((id) => reference.has(id));
+          return {
+            operator: s.operator,
+            market: s.market,
+            phase: s.phase,
+            method,
+            count: ids.length,
+            invalid: invalidByMethod.get(method)!,
+            marketLogLoss: mean(ids.map((id) => marketLoss.get(id)!)),
+            vsMultiplicative:
+              method === 'MULTIPLICATIVE'
+                ? null
+                : comparePaired(
+                    both.map((id) => ({
+                      block: blockOf.get(id)!,
+                      lossA: marketLoss.get(id)!,
+                      lossB: reference.get(id)!,
+                    })),
+                  ),
+            vs,
+          };
+        });
       });
 
     // Effective sample size trade-off (selected Poisson, test seasons, all admissible rows).
@@ -986,6 +1020,7 @@ export async function compareModels(deps: {
   return {
     report: {
       version: COMPARISON_VERSION,
+      marginRemovalVersion: MARGIN_REMOVAL_VERSION,
       engineVersion: deps.engineVersion,
       datasetSha256,
       configSha256,
