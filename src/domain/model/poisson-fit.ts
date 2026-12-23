@@ -70,6 +70,12 @@ export interface PoissonFit {
   };
 }
 
+/** Log-linear parameters that determine the rates (a fit, or a blend of fits). */
+export type PoissonStrengths = Pick<
+  PoissonFit,
+  'mu' | 'gamma' | 'attack' | 'defence'
+>;
+
 export type FitError =
   | 'TOO_FEW_TEAMS'
   | 'INSUFFICIENT_MATCHES'
@@ -368,7 +374,7 @@ export function fitPoisson(
 
 /** Expected goals for a fixture under a fit. */
 export function expectedGoals(
-  fit: PoissonFit,
+  fit: PoissonStrengths,
   home: number,
   away: number,
 ): { readonly home: number; readonly away: number } {

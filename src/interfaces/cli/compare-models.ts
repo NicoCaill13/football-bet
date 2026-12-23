@@ -36,6 +36,15 @@ function print(r: ComparisonReport): void {
     console.log(
       `  validation perimeter: goal=${s.validationPerimeter.goal} elo=${s.validationPerimeter.elo} | Elo grid calibration skips=${s.eloGridCalibrationSkips}`,
     );
+    const dual = s.dualTemporal.grid
+      .map(
+        (g) =>
+          `${(g.config as { shortHalfLifeDays: number }).shortHalfLifeDays}d/eta=${(g.config as { eta: number }).eta}:${f(g.criterion, 5)}`,
+      )
+      .join(' ');
+    console.log(
+      `  dual time scale: selected ${JSON.stringify(s.dualTemporal.config)} on ${s.dualTemporal.validationPerimeter} validation matches | ${dual}`,
+    );
   }
   for (const h of r.horizons) {
     console.log('');
@@ -56,6 +65,23 @@ function print(r: ComparisonReport): void {
       console.log(
         `  ALL  ${m.padEnd(17)} n=${String(s.count).padEnd(5)} ${ll(s)}`,
       );
+    }
+    for (const c of h.consensus.markets) {
+      for (const fit of c.fits)
+        console.log(
+          `  consensus ${c.market}/${fit.kind} n_val=${fit.validationCount} weights=${JSON.stringify(fit.weights)} calibration=${JSON.stringify(fit.calibration)}${fit.error ? ` error=${fit.error}` : ''}`,
+        );
+      const o = c.overall;
+      console.log(
+        `  consensus ${c.market} test n=${c.testCount.independent} (with market ${c.testCount.withMarket}) ` +
+          Object.entries(o)
+            .map(([v, m]) => `${v}=${f(m!.logLoss)}`)
+            .join(' '),
+      );
+      for (const [k, p] of Object.entries(c.paired))
+        console.log(
+          `    paired ${k.padEnd(36)} mean=${f(p.meanDifference, 5)} z=${f(p.z, 2)}`,
+        );
     }
     for (const [k, p] of Object.entries(h.paired)) {
       console.log(

@@ -156,6 +156,7 @@ const smallConfig: ComparisonConfig = {
     promotedTeamPrior: false,
     xiPerDay: 0.0019,
   },
+  dualTemporalGrid: { shortHalfLifeDays: [60], eta: [0, 0.3] },
 };
 
 describe('compareModels (in-memory, synthetic league)', () => {
@@ -195,7 +196,13 @@ describe('compareModels (in-memory, synthetic league)', () => {
     const { out } = await run();
     const h = out.report.horizons[0];
     expect(h.perimeter).toBeGreaterThan(0);
-    for (const m of ['CHAMPION_POISSON', 'POISSON', 'DIXON_COLES', 'ELO']) {
+    for (const m of [
+      'CHAMPION_POISSON',
+      'POISSON',
+      'DIXON_COLES',
+      'ELO',
+      'DUAL_TEMPORAL',
+    ]) {
       expect(h.overall[m].count).toBe(h.perimeter);
     }
     expect(h.overall.ELO.overUnder25).toBeNull();
@@ -274,14 +281,62 @@ describe('compareModels (in-memory, synthetic league)', () => {
     expect(out.report.marginRemovalVersion).toBe('margin-removal-v2');
   });
 
+  it('selects the dual time scale on validation; eta = 0 reproduces the champion exactly', async () => {
+    const { out } = await run();
+    const sel = out.report.selections[0].dualTemporal;
+    expect(sel.grid.map((g) => g.config)).toEqual([
+      { shortHalfLifeDays: 60, eta: 0 },
+      { shortHalfLifeDays: 60, eta: 0.3 },
+    ]);
+    expect(sel.validationPerimeter).toBeGreaterThan(0);
+    const best = Math.min(...sel.grid.map((g) => g.criterion!));
+    expect(sel.grid.find((g) => g.config === sel.config)!.criterion).toBe(best);
+    const paired =
+      out.report.horizons[0].paired['DUAL_TEMPORAL-CHAMPION_POISSON/1X2'];
+    expect(paired.count).toBe(out.report.horizons[0].perimeter);
+    if (sel.config.eta === 0) expect(paired.meanDifference).toBe(0);
+    expect(out.report.manifests.DUAL_TEMPORAL).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('evaluates the consensus on test seasons; the incomplete Pinnacle series is never used', async () => {
+    const { out } = await run();
+    const c = out.report.horizons[0].consensus;
+    expect(c.marketSeries.operator).toBe('BET365');
+    const mr = c.markets.find((m) => m.market === 'MATCH_RESULT')!;
+    expect(mr.testCount.independent).toBeGreaterThan(0);
+    // Synthetic Bet365 1X2 quotes exist, O/U quotes do not: no consensus record is archived.
+    expect(mr.testCount.withMarket).toBe(mr.testCount.independent);
+    const ou = c.markets.find((m) => m.market === 'OVER_UNDER_2_5')!;
+    expect(ou.testCount.withMarket).toBe(0);
+  });
+
   it('persists one manifest per model; Elo predictions carry only 1X2', async () => {
     const { store, out } = await run();
-    expect(store.manifests.map((m) => m.modelVersion)).toHaveLength(3);
+    expect(store.manifests.map((m) => m.modelVersion)).toEqual([
+      'poisson-independent-v1',
+      'dixon-coles-two-stage-v1',
+      'elo-1x2-v1',
+      'poisson-dual-temporal-v1',
+      'consensus-v1-independent',
+      'consensus-v1-with-market',
+    ]);
+    // The dual time-scale challenger is persisted under the POISSON family, own manifest.
+    expect(store.saved.map((s) => s.model)).toEqual([
+      'POISSON',
+      'DIXON_COLES',
+      'ELO',
+      'POISSON',
+      'POISSON',
+      'POISSON',
+    ]);
     const elo = store.saved.find((s) => s.model === 'ELO')!;
     expect(elo.predictions.length).toBeGreaterThan(0);
     expect('over25' in elo.predictions[0].probabilities).toBe(false);
     expect(Object.keys(out.report.manifests).sort()).toEqual([
+      'CONSENSUS_INDEPENDENT',
+      'CONSENSUS_WITH_MARKET',
       'DIXON_COLES',
+      'DUAL_TEMPORAL',
       'ELO',
       'POISSON',
     ]);
