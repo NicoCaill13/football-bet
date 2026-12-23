@@ -41,6 +41,7 @@ export class PrismaIdentityResolutionStore implements IdentityResolutionStore {
   mapExternalIdToTeam(input: {
     providerId: ProviderId;
     externalId: string;
+    aliasName?: string;
     teamId: TeamId;
     note: string;
     resolvedAt: Instant;
@@ -58,7 +59,11 @@ export class PrismaIdentityResolutionStore implements IdentityResolutionStore {
     return this.prisma.$transaction(async (tx) => {
       const team = await tx.team.create({ data: { name: input.teamName } });
       const teamId = team.id as TeamId;
-      const resolvedEntries = await mapInTx(tx, { ...input, teamId });
+      const resolvedEntries = await mapInTx(tx, {
+        ...input,
+        aliasName: input.teamName,
+        teamId,
+      });
       return { teamId, resolvedEntries };
     });
   }
@@ -91,11 +96,13 @@ async function mapInTx(
   input: {
     providerId: ProviderId;
     externalId: string;
+    aliasName?: string;
     teamId: TeamId;
     note: string;
     resolvedAt: Instant;
   },
 ): Promise<number> {
+  const aliasName = input.aliasName ?? input.externalId;
   const mapping = await tx.providerEntityMapping.create({
     data: {
       providerId: input.providerId,
@@ -111,13 +118,13 @@ async function mapInTx(
     where: {
       teamId_normalizedAlias: {
         teamId: input.teamId,
-        normalizedAlias: normalizeName(input.externalId),
+        normalizedAlias: normalizeName(aliasName),
       },
     },
     create: {
       teamId: input.teamId,
-      alias: input.externalId,
-      normalizedAlias: normalizeName(input.externalId),
+      alias: aliasName,
+      normalizedAlias: normalizeName(aliasName),
     },
     update: {},
   });

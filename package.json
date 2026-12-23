@@ -25,6 +25,7 @@
         "engine:resolve-identities": "ts-node --transpile-only src/interfaces/cli/resolve-identities.ts",
         "engine:backtest-poisson": "ts-node --transpile-only src/interfaces/cli/backtest-poisson.ts",
         "engine:compare-models": "ts-node --transpile-only src/interfaces/cli/compare-models.ts",
+        "engine:sync-fixtures": "ts-node --transpile-only src/interfaces/cli/sync-fixtures.ts",
         "test:integration": "jest -c jest.integration.config.ts"
     },
     "dependencies": {

@@ -121,11 +121,12 @@ export class PrismaHistoryStore implements HistoryStore {
     providerId: ProviderId;
     toolVersion: string;
     startedAt: Instant;
+    kind?: 'LOCAL_FILE_IMPORT' | 'API_SYNC';
   }): Promise<CollectionId> {
     const c = await this.prisma.sourceCollection.create({
       data: {
         providerId: input.providerId,
-        kind: 'LOCAL_FILE_IMPORT',
+        kind: input.kind ?? 'LOCAL_FILE_IMPORT',
         status: 'RUNNING',
         toolVersion: input.toolVersion,
         startedAt: toDate(input.startedAt),
@@ -516,6 +517,35 @@ class PrismaHistoryUnitOfWork implements HistoryUnitOfWork {
   }): Promise<MatchId> {
     const m = await this.tx.match.create({ data: input });
     return m.id as MatchId;
+  }
+
+  async linkMatch(input: {
+    providerId: ProviderId;
+    externalId: string;
+    matchId: MatchId;
+  }): Promise<MatchId> {
+    const existing = await this.tx.providerEntityMapping.findFirst({
+      where: {
+        providerId: input.providerId,
+        entityType: 'MATCH',
+        externalId: input.externalId,
+      },
+      orderBy: { validFrom: 'asc' },
+      select: { matchId: true },
+    });
+    if (existing?.matchId) return existing.matchId as MatchId;
+    await this.tx.providerEntityMapping.create({
+      data: {
+        providerId: input.providerId,
+        entityType: 'MATCH',
+        externalId: input.externalId,
+        matchId: input.matchId,
+        validFrom: OPEN_VALIDITY_START,
+        origin: 'SEED',
+        note: 'Linked by natural key (season, stage, resolved teams).',
+      },
+    });
+    return input.matchId;
   }
 
   async insertScheduleVersion(input: {

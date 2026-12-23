@@ -6,13 +6,17 @@ import { TeamId } from '../../domain/shared/ids';
 import { SystemClock } from '../../infrastructure/clock/system-clock';
 import { PrismaIdentityResolutionStore } from '../../infrastructure/persistence/prisma-identity-resolution-store';
 
-const USAGE = `Usage (TEAM identities of football-data.co.uk; every decision needs --note):
+const USAGE = `Usage (TEAM identities; --provider FOOTBALL_DATA_CO_UK (default) or FOOTBALL_DATA_ORG;
+every decision needs --note):
   resolve-identities --list
+  resolve-identities --accept-unique-candidates --confirm --note "<why>"
   resolve-identities --map "<csv team name>" --team <team uuid> --note "<why>"
   resolve-identities --create "<csv team name>" --note "<why>"
   resolve-identities --create-all-without-candidates --confirm --note "<why>"
   resolve-identities --reject <queue id> --note "<why>"
-Names with alias candidates are never created in bulk. Requires ENGINE_DATABASE_URL.`;
+Names with alias candidates are never created in bulk. Unique candidates come from exact aliases or
+exact match evidence (same kickoff instant and score); accepting them is an explicit decision.
+Requires ENGINE_DATABASE_URL.`;
 
 async function main(): Promise<void> {
   const { values } = parseArgs({
@@ -22,6 +26,8 @@ async function main(): Promise<void> {
       team: { type: 'string' },
       create: { type: 'string' },
       'create-all-without-candidates': { type: 'boolean', default: false },
+      'accept-unique-candidates': { type: 'boolean', default: false },
+      provider: { type: 'string', default: FOOTBALL_DATA_CO_UK },
       confirm: { type: 'boolean', default: false },
       reject: { type: 'string' },
       note: { type: 'string', default: '' },
@@ -33,6 +39,7 @@ async function main(): Promise<void> {
     values.map !== undefined,
     values.create !== undefined,
     values['create-all-without-candidates'],
+    values['accept-unique-candidates'],
     values.reject !== undefined,
   ].filter(Boolean).length;
   if (values.help || actions !== 1) {
@@ -48,7 +55,7 @@ async function main(): Promise<void> {
     const resolution = createIdentityResolution({
       store: new PrismaIdentityResolutionStore(prisma),
       clock: new SystemClock(),
-      providerCode: FOOTBALL_DATA_CO_UK,
+      providerCode: values.provider,
     });
     const out = (s: string) => process.stdout.write(`${s}\n`);
     if (values.list) {
@@ -56,7 +63,9 @@ async function main(): Promise<void> {
       out(`${groups.length} pending team name(s)`);
       for (const g of groups) {
         out(
-          `- "${g.externalId}"  scopes=${g.scopeKeys.length}  candidates=${
+          `- "${g.externalId}"${
+            g.observedName !== g.externalId ? ` (${g.observedName})` : ''
+          }  scopes=${g.scopeKeys.length}  candidates=${
             g.candidates.length === 0 ? 'none' : g.candidates.join(',')
           }`,
         );
@@ -76,6 +85,14 @@ async function main(): Promise<void> {
       out(
         `Created team ${r.teamId} for "${values.create}" (${r.resolvedEntries} entries)`,
       );
+    } else if (values['accept-unique-candidates']) {
+      const r = await resolution.acceptUniqueCandidates({
+        confirm: values.confirm,
+        note: values.note,
+      });
+      out(`Mapped ${r.mapped.length} name(s) to their unique candidate.`);
+      for (const m of r.mapped) out(`  "${m.externalId}" -> ${m.teamId}`);
+      out(`Left for manual decision: ${r.leftForManualDecision.length}`);
     } else if (values['create-all-without-candidates']) {
       const r = await resolution.createAllWithoutCandidates({
         confirm: values.confirm,

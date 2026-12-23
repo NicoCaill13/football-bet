@@ -66,9 +66,13 @@ export function createIdentityResolution(deps: {
       if (!(await store.teamExists(teamId))) {
         throw new IdentityResolutionError(`Unknown team ${teamId}.`);
       }
+      const group = groupPendingTeams(
+        await store.listPendingTeams(providerId),
+      ).find((g) => g.externalId === externalId);
       const resolved = await store.mapExternalIdToTeam({
         providerId,
         externalId,
+        aliasName: group?.observedName,
         teamId,
         note: requireNote(note),
         resolvedAt: clock.now(),
@@ -138,6 +142,53 @@ export function createIdentityResolution(deps: {
           .filter((g) => g.candidates.length > 0)
           .map((g) => g.externalId),
       };
+    },
+
+    /**
+     * Maps every pending name whose candidates (alias or match evidence) designate exactly ONE
+     * existing team. Requires confirm=true; each mapping stores the note. Names with zero or
+     * several candidates are left for an explicit decision.
+     */
+    async acceptUniqueCandidates(input: {
+      readonly confirm: boolean;
+      readonly note: string;
+    }): Promise<{
+      readonly mapped: readonly { externalId: string; teamId: TeamId }[];
+      readonly leftForManualDecision: readonly string[];
+    }> {
+      if (!input.confirm) {
+        throw new IdentityResolutionError(
+          'Accepting candidates requires explicit confirmation.',
+        );
+      }
+      const note = requireNote(input.note);
+      const providerId = await provider();
+      const groups = groupPendingTeams(
+        await store.listPendingTeams(providerId),
+      );
+      const mapped: { externalId: string; teamId: TeamId }[] = [];
+      const left: string[] = [];
+      for (const g of groups) {
+        const teamId = g.candidates[0] as TeamId | undefined;
+        if (
+          g.candidates.length !== 1 ||
+          teamId === undefined ||
+          !(await store.teamExists(teamId))
+        ) {
+          left.push(g.externalId);
+          continue;
+        }
+        await store.mapExternalIdToTeam({
+          providerId,
+          externalId: g.externalId,
+          aliasName: g.observedName,
+          teamId,
+          note,
+          resolvedAt: clock.now(),
+        });
+        mapped.push({ externalId: g.externalId, teamId });
+      }
+      return { mapped, leftForManualDecision: left };
     },
 
     async reject(queueId: string, note: string): Promise<void> {

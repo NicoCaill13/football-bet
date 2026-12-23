@@ -24,6 +24,8 @@ export interface IdentityResolutionStore {
   mapExternalIdToTeam(input: {
     readonly providerId: ProviderId;
     readonly externalId: string;
+    /** Name stored as alias (defaults to externalId, which is the name for CSV sources). */
+    readonly aliasName?: string;
     readonly teamId: TeamId;
     readonly note: string;
     readonly resolvedAt: Instant;
