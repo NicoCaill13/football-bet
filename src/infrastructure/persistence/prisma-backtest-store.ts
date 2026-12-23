@@ -55,10 +55,13 @@ export class PrismaBacktestDataSource implements BacktestDataSource {
       const s = m.scheduleVersions[0];
       const r = m.resultVersions[0];
       const e = m.eligibilityVersions[0];
-      if (!s || !e) continue; // never happens after Lot 1E; a partial row is not guessed
+      if (!s) continue; // never happens after Lot 1E; a partial row is not guessed
+      // An upcoming fixture (no result yet) has no eligibility version: it is eligible for
+      // nothing until its result exists. A result without eligibility is partial: skipped.
+      if (!e && r) continue;
       artifacts.set(s.sourceArtifact.id, s.sourceArtifact.sha256);
       if (r) artifacts.set(r.sourceArtifact.id, r.sourceArtifact.sha256);
-      versionEntries.push(`${m.id}|${s.id}|${r?.id ?? '-'}|${e.id}`);
+      versionEntries.push(`${m.id}|${s.id}|${r?.id ?? '-'}|${e?.id ?? '-'}`);
       const played =
         r &&
         r.kind === 'REGULATION_FINAL' &&
@@ -89,9 +92,9 @@ export class PrismaBacktestDataSource implements BacktestDataSource {
                 availabilityQuality: r.resultAvailabilityQuality,
               }
             : null,
-        eligibleForGoalModel: e.eligibleForGoalModel,
-        eligibleForRating: e.eligibleForRating,
-        eligibleForEvaluation: e.eligibleForEvaluation,
+        eligibleForGoalModel: e?.eligibleForGoalModel ?? false,
+        eligibleForRating: e?.eligibleForRating ?? false,
+        eligibleForEvaluation: e?.eligibleForEvaluation ?? false,
       });
     }
     const sortedArtifacts = [...artifacts.entries()].sort(([a], [b]) =>

@@ -53,3 +53,33 @@ export function decidePublication(input: {
   if (!(input.decisionAt < admissible.value.lockAt)) return err('LOCKED');
   return ok({ lockAt: admissible.value.lockAt });
 }
+
+export type RestitutionRejection = 'SUPERSEDED' | 'EXPIRED' | 'WITHDRAWN';
+
+/**
+ * Restitution check, run on EVERY read with the database clock: a published prediction may be
+ * shown only while it was computed on the latest schedule version, that schedule is still
+ * publishable, and now < lockAt (strict). After lockAt its probabilities are never returned.
+ */
+export function checkRestitution(input: {
+  readonly predictionScheduleVersionId: string;
+  readonly predictionLockAt: Instant;
+  readonly latestScheduleVersionId: string;
+  readonly latestSchedule: ScheduleForPublication;
+  readonly now: Instant;
+  readonly lockBeforeKickoffMinutes: number;
+}): Result<{ readonly lockAt: Instant }, RestitutionRejection> {
+  if (input.predictionScheduleVersionId !== input.latestScheduleVersionId) {
+    return err('SUPERSEDED');
+  }
+  if (!(input.now < input.predictionLockAt)) return err('EXPIRED');
+  const admissible = checkPublicationAdmissibility(
+    input.latestSchedule,
+    input.now,
+    input.lockBeforeKickoffMinutes,
+  );
+  if (!admissible.ok) {
+    return err(admissible.error === 'LOCKED' ? 'EXPIRED' : 'WITHDRAWN');
+  }
+  return ok({ lockAt: admissible.value.lockAt });
+}

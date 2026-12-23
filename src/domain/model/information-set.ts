@@ -2,6 +2,7 @@ import { Instant, MS_PER_DAY, MS_PER_MINUTE } from '../shared/instant';
 import {
   AvailabilityMode,
   checkAvailability,
+  requiresCollection,
   TimestampQuality,
 } from '../temporal/availability';
 import {
@@ -59,7 +60,7 @@ export function effectiveInstant(
 ): Instant | null {
   const probe = checkAvailability(t, t.availableAt, mode);
   if (!probe.ok && probe.error === 'QUALITY_NOT_ADMITTED') return null;
-  return t.availabilityQuality === 'OBSERVED'
+  return requiresCollection(t.availabilityQuality, mode)
     ? (Math.max(t.collectedAt, t.availableAt) as Instant)
     : t.availableAt;
 }
@@ -233,4 +234,32 @@ export function decisionFor(
     return { ok: false, reason: 'SCHEDULE_NOT_AVAILABLE' };
   }
   return { ok: true, decisionAt, lockAt: admissible.value.lockAt };
+}
+
+export type UpcomingRejection =
+  'OUTSIDE_WINDOW' | 'SCHEDULE_NOT_AVAILABLE' | PublicationRejection;
+
+/**
+ * Production target at decision instant T: kickoff in (T, windowEndAt], schedule known at T in
+ * the given mode, and the pre-match lock enforced in the domain (confirmed, scheduled, exact
+ * time, T < lockAt strictly). No result is required: the match has not been played.
+ */
+export function upcomingDecision(
+  target: LeagueMatchRecord,
+  decisionAt: Instant,
+  windowEndAt: Instant,
+  mode: AvailabilityMode,
+):
+  | { readonly ok: true; readonly lockAt: Instant }
+  | { readonly ok: false; readonly reason: UpcomingRejection } {
+  const kickoff = target.schedule.scheduledKickoffAt;
+  if (!(decisionAt < kickoff && kickoff <= windowEndAt)) {
+    return { ok: false, reason: 'OUTSIDE_WINDOW' };
+  }
+  const admissible = checkPublicationAdmissibility(target.schedule, decisionAt);
+  if (!admissible.ok) return { ok: false, reason: admissible.error };
+  if (!checkAvailability(target.schedule, decisionAt, mode).ok) {
+    return { ok: false, reason: 'SCHEDULE_NOT_AVAILABLE' };
+  }
+  return { ok: true, lockAt: admissible.value.lockAt };
 }

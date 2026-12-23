@@ -26,6 +26,8 @@
         "engine:backtest-poisson": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/backtest-poisson.ts",
         "engine:compare-models": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/compare-models.ts",
         "engine:sync-fixtures": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/sync-fixtures.ts",
+        "engine:predict-upcoming": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/predict-upcoming.ts",
+        "engine:report": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/report.ts",
         "test:integration": "jest -c jest.integration.config.ts"
     },
     "dependencies": {

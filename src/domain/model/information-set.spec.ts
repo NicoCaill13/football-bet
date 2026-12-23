@@ -4,6 +4,7 @@ import {
   decisionFor,
   informationAt,
   LeagueMatchRecord,
+  upcomingDecision,
 } from './information-set';
 
 const day = (d: number, h: number, m = 0): Instant =>
@@ -213,5 +214,92 @@ describe('decisionFor: pre-match lock and perimeters', () => {
     const n = informationAt(timeline, target, d.decisionAt, config).build()
       .problem.matches.length;
     expect(n).toBe(3);
+  });
+});
+
+describe('PRODUCTION timeline', () => {
+  it('admits an estimated result only once this system has collected it', () => {
+    const imported = day(5, 12);
+    const r = record('p1', 'A', 'B', day(1, 15), [1, 0], {
+      result: {
+        homeGoals: 1,
+        awayGoals: 0,
+        collectedAt: imported,
+        availableAt: addMinutes(day(1, 15), 150),
+        availabilityQuality: 'ESTIMATED',
+      },
+    });
+    const production = buildLeagueTimeline([r], 'PRODUCTION');
+    const simulation = buildLeagueTimeline([r], 'ESTIMATED_SIMULATION');
+    expect(production.results[0].at).toBe(imported);
+    expect(simulation.results[0].at).toBe(addMinutes(day(1, 15), 150));
+  });
+});
+
+describe('upcomingDecision', () => {
+  const T = day(8, 12);
+  const end = day(16, 12);
+  const upcoming = (
+    kickoff: Instant,
+    overrides: Partial<LeagueMatchRecord['schedule']> = {},
+  ) => {
+    const r = record('u', 'A', 'B', kickoff, null);
+    return {
+      ...r,
+      schedule: { ...r.schedule, collectedAt: day(1, 0), ...overrides },
+    };
+  };
+
+  it('accepts a confirmed fixture inside the window, with lockAt = kickoff - 5 min', () => {
+    expect(
+      upcomingDecision(upcoming(day(9, 20)), T, end, 'PRODUCTION'),
+    ).toEqual({
+      ok: true,
+      lockAt: day(9, 19, 55),
+    });
+  });
+
+  it('rejects at and after lockAt, and before kickoff the window is (T, end]', () => {
+    expect(
+      upcomingDecision(upcoming(day(8, 12, 5)), T, end, 'PRODUCTION'),
+    ).toEqual({
+      ok: false,
+      reason: 'LOCKED',
+    });
+    expect(
+      upcomingDecision(upcoming(day(8, 12, 4)), T, end, 'PRODUCTION'),
+    ).toEqual({
+      ok: false,
+      reason: 'LOCKED',
+    });
+    expect(upcomingDecision(upcoming(T), T, end, 'PRODUCTION').ok).toBe(false);
+    expect(
+      upcomingDecision(upcoming(day(16, 12, 1)), T, end, 'PRODUCTION'),
+    ).toEqual({
+      ok: false,
+      reason: 'OUTSIDE_WINDOW',
+    });
+  });
+
+  it('never publishes a provisional slot (SCHEDULED without confirmed time)', () => {
+    expect(
+      upcomingDecision(
+        upcoming(day(9, 20), { isConfirmed: false }),
+        T,
+        end,
+        'PRODUCTION',
+      ),
+    ).toEqual({ ok: false, reason: 'NOT_CONFIRMED' });
+  });
+
+  it('refuses a schedule this system collected after T', () => {
+    expect(
+      upcomingDecision(
+        upcoming(day(9, 20), { collectedAt: day(8, 13) }),
+        T,
+        end,
+        'PRODUCTION',
+      ),
+    ).toEqual({ ok: false, reason: 'SCHEDULE_NOT_AVAILABLE' });
   });
 });

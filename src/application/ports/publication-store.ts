@@ -1,6 +1,7 @@
 import { MarketProbabilities } from '../../domain/model/score-matrix';
 import { Instant } from '../../domain/shared/instant';
 import { Result } from '../../domain/shared/result';
+import { ScheduleForPublication } from '../../domain/temporal/lock';
 import {
   PublicationPolicy,
   PublicationRejection,
@@ -41,4 +42,44 @@ export interface PublicationStore {
       PublishRejection
     >
   >;
+  /** Database clock (clock_timestamp()): the clock that decides publication and restitution. */
+  databaseNow(): Promise<Instant>;
+  /** "matchId|scheduleVersionId" pairs already published under this manifest. */
+  publishedScheduleVersions(manifestId: string): Promise<ReadonlySet<string>>;
+}
+
+/** Latest pre-match prediction of one match for one model, with the match's latest schedule. */
+export interface PublishedPrediction {
+  readonly predictionId: string;
+  readonly manifestSha256: string;
+  readonly competitionCode: string;
+  readonly homeTeam: string;
+  readonly awayTeam: string;
+  readonly model: PredictionModel;
+  readonly decisionAt: Instant;
+  readonly lockAt: Instant;
+  readonly scheduleVersionId: string;
+  readonly latestScheduleVersionId: string;
+  readonly latestSchedule: ScheduleForPublication;
+  readonly probabilities: MarketProbabilities | MatchResultProbabilities;
+}
+
+export interface CompetitionCoverage {
+  readonly competitionCode: string;
+  /** Matches whose latest schedule kicks off in the window. */
+  readonly upcoming: number;
+  /** Of which SCHEDULED with a confirmed time (publishable slot). */
+  readonly confirmed: number;
+}
+
+export interface PublicationReader {
+  databaseNow(): Promise<Instant>;
+  /** Latest PRE_MATCH prediction per (match, model) for matches kicking off in [from, to]. */
+  listLatestPublished(
+    from: Instant,
+    to: Instant,
+  ): Promise<PublishedPrediction[]>;
+  coverage(from: Instant, to: Instant): Promise<CompetitionCoverage[]>;
+  /** Pending identity-resolution entries by provider code. */
+  pendingIdentities(): Promise<Readonly<Record<string, number>>>;
 }

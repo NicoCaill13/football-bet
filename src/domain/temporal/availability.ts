@@ -15,9 +15,11 @@ export type TimestampQuality = 'OBSERVED' | 'PUBLISHED' | 'ESTIMATED';
  * ARCHIVE: reconstruction of an archive without contemporaneous collection. OBSERVED, or
  *   PUBLISHED with a reliable publication instant (never the file import date).
  * ESTIMATED_SIMULATION: separate historical simulation. Estimates are admitted and reported.
+ * PRODUCTION: live pre-match publication. Any quality is admitted, but only data this system
+ *   had collected by T and that was available by T (collectedAt <= T and availableAt <= T).
  */
 export type AvailabilityMode =
-  'PROSPECTIVE' | 'ARCHIVE' | 'ESTIMATED_SIMULATION';
+  'PROSPECTIVE' | 'ARCHIVE' | 'ESTIMATED_SIMULATION' | 'PRODUCTION';
 
 /** Anything whose use at decision instant T depends on when it became knowable. */
 export interface TimedRecord {
@@ -39,14 +41,32 @@ const ADMITTED_QUALITIES: Readonly<
   PROSPECTIVE: ['OBSERVED'],
   ARCHIVE: ['OBSERVED', 'PUBLISHED'],
   ESTIMATED_SIMULATION: ['OBSERVED', 'PUBLISHED', 'ESTIMATED'],
+  PRODUCTION: ['OBSERVED', 'PUBLISHED', 'ESTIMATED'],
 };
+
+/** Modes in which collection by T is required whatever the quality. */
+const COLLECTION_REQUIRED: Readonly<Record<AvailabilityMode, boolean>> = {
+  PROSPECTIVE: false,
+  ARCHIVE: false,
+  ESTIMATED_SIMULATION: false,
+  PRODUCTION: true,
+};
+
+/** True when admission at T also requires collectedAt <= T for this record and mode. */
+export function requiresCollection(
+  quality: TimestampQuality,
+  mode: AvailabilityMode,
+): boolean {
+  return quality === 'OBSERVED' || COLLECTION_REQUIRED[mode];
+}
 
 /**
  * Anti-leakage test at decision instant T. The kickoff time is never an input: it is not proof
  * that a score is available.
  * - OBSERVED: collectedAt <= T and availableAt <= T (a future fixture already collected is fine,
  *   because its availableAt is its own collection).
- * - PUBLISHED / ESTIMATED: availableAt <= T only.
+ * - PUBLISHED / ESTIMATED: availableAt <= T only, except in PRODUCTION where collectedAt <= T is
+ *   also required (the system cannot use what it had not collected yet).
  */
 export function checkAvailability(
   record: TimedRecord,
@@ -56,7 +76,7 @@ export function checkAvailability(
   if (!ADMITTED_QUALITIES[mode].includes(record.availabilityQuality)) {
     return err('QUALITY_NOT_ADMITTED');
   }
-  if (record.availabilityQuality === 'OBSERVED') {
+  if (requiresCollection(record.availabilityQuality, mode)) {
     if (!(record.collectedAt <= decisionAt)) {
       return err('COLLECTED_AFTER_DECISION');
     }

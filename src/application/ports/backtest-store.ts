@@ -20,7 +20,7 @@ export interface BacktestDataSource {
 
 export interface ManifestRecord {
   readonly manifestSha256: string;
-  readonly runKind: 'BACKTEST';
+  readonly runKind: 'BACKTEST' | 'PRE_MATCH';
   readonly engineVersion: string;
   readonly modelVersion: string;
   readonly configSha256: string;

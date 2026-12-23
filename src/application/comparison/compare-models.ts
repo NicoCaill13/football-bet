@@ -29,11 +29,12 @@ import {
   POISSON_SOLVER_VERSION,
 } from '../../domain/model/poisson-fit';
 import { RESIDUAL_MASS_LIMIT } from '../../domain/model/score-matrix';
-import {
-  canonicalJson,
-  NUMBER_CONVENTION,
-} from '../../domain/shared/canonical-json';
+import { canonicalJson } from '../../domain/shared/canonical-json';
 import { POISSON_MODEL_VERSION } from '../backtest/run-poisson-backtest';
+import {
+  buildManifest,
+  datasetFingerprint,
+} from '../manifests/manifest-builder';
 import {
   BacktestDataSource,
   Hasher,
@@ -911,19 +912,8 @@ export async function compareModels(deps: {
 
   // --- Manifests and persistence --------------------------------------------------------------
   const datasets = [...leagues.values()].map((l) => l.dataset);
-  const datasetSha256 = deps.hasher.sha256(
-    canonicalJson(
-      datasets.map((d) => ({
-        competition: d.competitionCode,
-        versions: d.versionEntries,
-        artifacts: d.artifactSha256,
-      })),
-    ),
-  );
+  const datasetSha256 = datasetFingerprint(datasets, deps.hasher);
   const configSha256 = deps.hasher.sha256(canonicalJson(config));
-  const artifactIds = [
-    ...new Set(datasets.flatMap((d) => d.artifactIds)),
-  ].sort();
   const selected = (m: 'poisson' | 'dixonColes' | 'elo') =>
     Object.fromEntries(
       selections.map((s) => [horizonLabel(s.horizonMinutes), s[m].config]),
@@ -975,23 +965,17 @@ export async function compareModels(deps: {
       testSeasons: config.testSeasons,
       ...(spec.config as object),
     };
-    const body = {
-      runKind: 'BACKTEST' as const,
+    const manifest = buildManifest({
+      runKind: 'BACKTEST',
       engineVersion: deps.engineVersion,
       modelVersion: spec.modelVersion,
-      configSha256: deps.hasher.sha256(canonicalJson(fullConfig)),
-      datasetSha256,
-      numberConvention: NUMBER_CONVENTION,
-    };
-    const manifestSha256 = deps.hasher.sha256(canonicalJson(body));
-    manifests[model] = manifestSha256;
-    if (deps.persist === false) continue;
-    const manifestId = await deps.store.saveManifest({
-      ...body,
-      manifestSha256,
       config: fullConfig,
-      artifactIds,
+      datasets,
+      hasher: deps.hasher,
     });
+    manifests[model] = manifest.manifestSha256;
+    if (deps.persist === false) continue;
+    const manifestId = await deps.store.saveManifest(manifest);
     persisted[model] = await deps.store.savePredictions(
       manifestId,
       persistRows[model],

@@ -1,6 +1,10 @@
 import { Instant, instantFromEpochMs } from '../shared/instant';
 import { ScheduleForPublication } from './lock';
-import { decidePublication, PublicationPolicy } from './publication';
+import {
+  checkRestitution,
+  decidePublication,
+  PublicationPolicy,
+} from './publication';
 
 const at = (h: number, m: number, s = 0, ms = 0): Instant =>
   instantFromEpochMs(Date.UTC(2026, 11, 26, h, m, s, ms));
@@ -81,5 +85,50 @@ describe('decidePublication', () => {
         latestSchedule: { ...schedule, kickoffPrecision: 'DATE_ONLY' },
       }),
     ).toEqual({ ok: false, error: 'DATE_ONLY_KICKOFF' });
+  });
+});
+
+describe('checkRestitution (every read)', () => {
+  const read = (over: Partial<Parameters<typeof checkRestitution>[0]> = {}) =>
+    checkRestitution({
+      predictionScheduleVersionId: 'v2',
+      predictionLockAt: at(15, 55),
+      latestScheduleVersionId: 'v2',
+      latestSchedule: schedule,
+      now: at(15, 54, 59, 999),
+      lockBeforeKickoffMinutes: 5,
+      ...over,
+    });
+
+  it('restitutes strictly before lockAt', () => {
+    expect(read()).toEqual({ ok: true, value: { lockAt: at(15, 55) } });
+  });
+
+  it('expires exactly at lockAt and after', () => {
+    expect(read({ now: at(15, 55) })).toEqual({ ok: false, error: 'EXPIRED' });
+    expect(read({ now: at(17, 0) })).toEqual({ ok: false, error: 'EXPIRED' });
+  });
+
+  it('is superseded by a newer schedule version, even before lockAt', () => {
+    expect(read({ latestScheduleVersionId: 'v3' })).toEqual({
+      ok: false,
+      error: 'SUPERSEDED',
+    });
+  });
+
+  it('is withdrawn when the latest schedule is no longer publishable', () => {
+    expect(
+      read({ latestSchedule: { ...schedule, status: 'POSTPONED' } }),
+    ).toEqual({ ok: false, error: 'WITHDRAWN' });
+    expect(
+      read({ latestSchedule: { ...schedule, isConfirmed: false } }),
+    ).toEqual({ ok: false, error: 'WITHDRAWN' });
+  });
+
+  it('never extends the stored lock', () => {
+    expect(read({ predictionLockAt: at(15, 50), now: at(15, 51) })).toEqual({
+      ok: false,
+      error: 'EXPIRED',
+    });
   });
 });
