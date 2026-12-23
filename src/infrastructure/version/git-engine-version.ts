@@ -11,3 +11,19 @@ export function gitEngineVersion(cwd: string = process.cwd()): string {
   const dirty = run(['status', '--porcelain']).length > 0;
   return dirty ? `${commit}-dirty` : commit;
 }
+
+/**
+ * Engine version for a reproducible run: refuses an uncommitted working tree unless allowed
+ * (development only; the "-dirty" suffix then marks the outputs as not reproducible).
+ */
+export function cleanEngineVersion(
+  allowDirty: boolean,
+  cwd: string = process.cwd(),
+): string {
+  const version = gitEngineVersion(cwd);
+  if (version.endsWith('-dirty') && !allowDirty)
+    throw new Error(
+      'Uncommitted changes: commit first, or pass --allow-dirty (outputs not reproducible).',
+    );
+  return version;
+}

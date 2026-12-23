@@ -76,7 +76,11 @@ describe('runFixedUnit', () => {
       entry('loss', { homeGoals: 0 }),
       entry('average-only'),
       entry('closing-only'),
-      entry('skip', { prudent: [null, null, null, null, null] }),
+      entry('skip', {
+        prudent: [null, null, null, null, null],
+        successes: 200,
+        exclusions: { NEFF_BELOW_MIN: 100 },
+      }),
     ],
     new Map([
       ...quotes,
@@ -104,6 +108,18 @@ describe('runFixedUnit', () => {
     });
     expect(report.overall.net).toBeCloseTo(1.12 - 1, 12);
     expect(report.overall.roi).toBeCloseTo(0.06, 12);
+  });
+
+  it('traces every SKIP with its bootstrap successes and exclusion causes', () => {
+    expect(report.skippedMatches).toEqual([
+      {
+        matchId: 'skip',
+        competition: 'L1',
+        kickoffAt: Date.UTC(2024, 0, 6, 15),
+        successes: 200,
+        exclusions: { NEFF_BELOW_MIN: 100 },
+      },
+    ]);
   });
 
   it('only real operators at the decision phase are offers; the best offer is kept', () => {

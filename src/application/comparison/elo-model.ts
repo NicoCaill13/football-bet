@@ -49,6 +49,12 @@ export function runElo(input: {
   readonly config: EloConfig;
   readonly horizonsMinutes: readonly number[];
   readonly seasons: ReadonlySet<string>;
+  /**
+   * Temporal bootstrap: multiplicity of each rating-eligible result (k copies of the update;
+   * k = 0 leaves it out). Hyperparameters stay fixed; ratings and the rolling ordered-logit
+   * calibration are re-estimated. Default: 1 for every result.
+   */
+  readonly multiplicity?: (record: LeagueMatchRecord) => number;
 }): {
   rows: Map<number, EloRow[]>;
   skipped: EloSkips;
@@ -62,6 +68,8 @@ export function runElo(input: {
     if (!r.result || !r.eligibleForRating) continue;
     const at = effectiveInstant(r.result, mode);
     if (at === null) continue;
+    const copies = input.multiplicity ? input.multiplicity(r) : 1;
+    if (copies <= 0) continue;
     events.push({
       matchId: r.matchId,
       seasonLabel: r.seasonLabel,
@@ -70,6 +78,7 @@ export function runElo(input: {
       homeGoals: r.result.homeGoals,
       awayGoals: r.result.awayGoals,
       availableAt: at,
+      ...(copies === 1 ? {} : { copies }),
     });
   }
   const sorted = sortEloEvents(events);

@@ -12,7 +12,35 @@ import {
   PrismaMarketDataSource,
   PrismaPredictionStore,
 } from '../../infrastructure/persistence/prisma-backtest-store';
-import { gitEngineVersion } from '../../infrastructure/version/git-engine-version';
+import { PredictionModel } from '../../application/ports/backtest-store';
+import {
+  cleanEngineVersion,
+  gitEngineVersion,
+} from '../../infrastructure/version/git-engine-version';
+
+const PERSISTABLE: readonly PredictionModel[] = [
+  'POISSON',
+  'DIXON_COLES',
+  'ELO',
+  'CONSENSUS_INDEPENDENT',
+  'CONSENSUS_WITH_MARKET',
+];
+
+/** Comma-separated model families to persist; unknown names are refused. */
+function parsePersistModels(
+  raw: string | undefined,
+): PredictionModel[] | undefined {
+  if (raw === undefined) return undefined;
+  const names = raw.split(',').map((x) => x.trim());
+  const unknown = names.filter(
+    (n) => !PERSISTABLE.includes(n as PredictionModel),
+  );
+  if (unknown.length > 0 || names.length === 0)
+    throw new Error(
+      `--persist-models: unknown family ${unknown.join(', ')} (allowed: ${PERSISTABLE.join(', ')}).`,
+    );
+  return names as PredictionModel[];
+}
 
 const f = (v: number | null | undefined, d = 4) =>
   v === null || v === undefined ? 'null' : v.toFixed(d);
@@ -129,8 +157,16 @@ async function main(): Promise<void> {
       report: { type: 'string' },
       'rho-trace': { type: 'string' },
       'no-persist': { type: 'boolean', default: false },
+      'persist-models': { type: 'string' },
+      'allow-dirty': { type: 'boolean', default: false },
     },
   });
+  const persist = !values['no-persist'];
+  const persistModels = parsePersistModels(values['persist-models']);
+  // Persisted manifests are immutable: they must point to a commit that reproduces them.
+  const engineVersion = persist
+    ? cleanEngineVersion(values['allow-dirty'] ?? false)
+    : gitEngineVersion();
   const prisma = new PrismaClient();
   try {
     const { report, rhoTraces } = await compareModels({
@@ -138,8 +174,9 @@ async function main(): Promise<void> {
       markets: new PrismaMarketDataSource(prisma),
       store: new PrismaPredictionStore(prisma),
       hasher: new Sha256Hasher(),
-      engineVersion: gitEngineVersion(),
-      persist: !values['no-persist'],
+      engineVersion,
+      persist,
+      ...(persistModels ? { persistModels } : {}),
       onProgress: (m) => process.stderr.write(`${m}\n`),
     });
     print(report);

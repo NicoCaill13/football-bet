@@ -10,7 +10,7 @@ import {
   OutcomeCandidate,
   Selection,
 } from '../../domain/selection/fixed-unit';
-import { CAPTURED_OUTCOMES } from '../bootstrap/run-bootstrap';
+import { CAPTURED_OUTCOMES, ExclusionCause } from '../bootstrap/run-bootstrap';
 import { MarketQuote } from '../ports/backtest-store';
 
 export interface SimulationEntry {
@@ -22,6 +22,9 @@ export interface SimulationEntry {
   /** Captured outcomes, in CAPTURED_OUTCOMES order. */
   readonly probabilities: readonly number[];
   readonly prudent: readonly (number | null)[];
+  /** Bootstrap draws in which the match was evaluated, and why it was left out of the others. */
+  readonly successes?: number;
+  readonly exclusions?: Readonly<Partial<Record<ExclusionCause, number>>>;
 }
 
 export interface FixedUnitConfig {
@@ -61,6 +64,14 @@ export interface FixedUnitReport {
     readonly matchId: string;
     readonly competition: string;
   })[];
+  /** SKIP decisions with their bootstrap trace (successes and exclusion causes). */
+  readonly skippedMatches: readonly {
+    readonly matchId: string;
+    readonly competition: string;
+    readonly kickoffAt: number;
+    readonly successes: number | null;
+    readonly exclusions: Readonly<Partial<Record<ExclusionCause, number>>>;
+  }[];
   readonly notes: readonly string[];
 }
 
@@ -175,6 +186,19 @@ export function runFixedUnit(
               ...r.decision.selection,
               matchId: r.entry.matchId,
               competition: r.entry.competition,
+            },
+          ]
+        : [],
+    ),
+    skippedMatches: rows.flatMap((r) =>
+      r.decision.kind === 'SKIP'
+        ? [
+            {
+              matchId: r.entry.matchId,
+              competition: r.entry.competition,
+              kickoffAt: r.entry.kickoffAt,
+              successes: r.entry.successes ?? null,
+              exclusions: r.entry.exclusions ?? {},
             },
           ]
         : [],

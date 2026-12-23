@@ -101,6 +101,59 @@ describe('Poisson backtest persistence (integration, synthetic fixtures)', () =>
     ).rejects.toThrow();
   });
 
+  it('stores the Stage 2 consensus families under their own model and manifest', async () => {
+    const store = new PrismaPredictionStore(prisma);
+    const source = await prisma.prediction.findFirstOrThrow({
+      where: { model: 'POISSON' },
+    });
+    const record = {
+      matchId: source.matchId,
+      scheduleVersionId: source.scheduleVersionId,
+      scopeKey: source.scopeKey,
+      decisionAt: instantFromEpochMs(source.decisionAt.getTime()),
+      lockAt: instantFromEpochMs(source.lockAt.getTime()),
+      probabilities: {
+        homeWin: 0.5,
+        draw: 0.3,
+        awayWin: 0.2,
+        over25: 0.55,
+        under25: 0.45,
+        bttsYes: 0.6,
+        bttsNo: 0.4,
+      },
+    };
+    for (const model of [
+      'CONSENSUS_INDEPENDENT',
+      'CONSENSUS_WITH_MARKET',
+    ] as const) {
+      const manifestId = await store.saveManifest({
+        manifestSha256: hasher.sha256(model),
+        runKind: 'BACKTEST',
+        engineVersion: 'test-engine',
+        modelVersion: `consensus-v1-${model}`,
+        configSha256: hasher.sha256(`${model}-config`),
+        config: { model },
+        datasetSha256: hasher.sha256('dataset'),
+        numberConvention: 'IEEE754_FLOAT64',
+        artifactIds: [],
+      });
+      expect(await store.savePredictions(manifestId, [record], model)).toEqual({
+        inserted: 1,
+        existing: 0,
+      });
+      expect(await store.savePredictions(manifestId, [record], model)).toEqual({
+        inserted: 0,
+        existing: 1,
+      });
+      const stored = await prisma.prediction.findMany({
+        where: { manifestId },
+        include: { btts: true },
+      });
+      expect(stored.map((p) => p.model)).toEqual([model]);
+      expect(stored[0].btts!.yes).toBe(0.6);
+    }
+  });
+
   it('keeps the strict perimeter empty on estimated-only history', async () => {
     const report = await run();
     const strict = report.leagues.filter((l) => l.perimeter === 'STRICT');

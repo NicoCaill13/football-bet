@@ -268,6 +268,8 @@ describe('fitPoisson: guards and determinism', () => {
       ok: false,
       error: 'INVALID_INPUT',
     });
+    expect(bad({ copies: 0 })).toEqual({ ok: false, error: 'INVALID_INPUT' });
+    expect(bad({ copies: 1.5 })).toEqual({ ok: false, error: 'INVALID_INPUT' });
     expect(bad({ home: 9 })).toEqual({ ok: false, error: 'INVALID_INPUT' });
     expect(bad({ away: base[0].home })).toEqual({
       ok: false,
@@ -310,6 +312,40 @@ describe('fitPoisson: guards and determinism', () => {
     expect(fit.diagnostics.effectiveMatches[4]).toBe(0);
     // Centred strengths: the unseen team sits at minus the mean of the others (sum to zero).
     expect(Number.isFinite(fit.attack[4])).toBe(true);
+  });
+
+  it('counts bootstrap copies in N_eff: k copies of weight w, not one match of weight k w', () => {
+    // Team 0 plays matches of weights 1 and 0.5; duplicating the first (k = 2) is three copies.
+    const matches: FitMatch[] = base.map((m, i) =>
+      i === 0 ? { ...m, weight: 2, copies: 2 } : m,
+    );
+    const fit = unwrap(fitPoisson({ teamCount: 4, matches, nu: 0.01 }));
+    const plays = base
+      .map((m, i) => ({ m, i }))
+      .filter(({ m }) => m.home === 0 || m.away === 0);
+    let sw = 0;
+    let sw2 = 0;
+    for (const { m, i } of plays) {
+      const k = i === 0 ? 2 : 1;
+      sw += k * m.weight;
+      sw2 += k * m.weight * m.weight;
+    }
+    expect(fit.diagnostics.effectiveMatches[0]).toBeCloseTo(
+      (sw * sw) / sw2,
+      12,
+    );
+    // Same likelihood as a single row of weight 2: only N_eff differs.
+    const merged = unwrap(
+      fitPoisson({
+        teamCount: 4,
+        matches: base.map((m, i) => (i === 0 ? { ...m, weight: 2 } : m)),
+        nu: 0.01,
+      }),
+    );
+    expect(fit.mu).toBe(merged.mu);
+    expect(fit.diagnostics.effectiveMatches[0]).toBeGreaterThan(
+      merged.diagnostics.effectiveMatches[0],
+    );
   });
 
   it('is bitwise deterministic for identical inputs', () => {

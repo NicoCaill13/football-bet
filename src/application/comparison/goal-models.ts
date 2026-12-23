@@ -224,7 +224,7 @@ function resample(
     if (k <= 0) return;
     admitted.push(r);
     const m = built.problem.matches[i];
-    matches.push({ ...m, weight: m.weight * k });
+    matches.push({ ...m, weight: m.weight * k, copies: k });
   });
   return { ...built, admitted, problem: { ...built.problem, matches } };
 }

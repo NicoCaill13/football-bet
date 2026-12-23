@@ -12,18 +12,21 @@ import {
   summarizeBootstrap,
 } from '../../application/bootstrap/run-bootstrap';
 import { DEFAULT_COMPARISON_CONFIG } from '../../application/comparison/compare-models';
+import { datasetFingerprint } from '../../application/manifests/manifest-builder';
 import { LeagueDataset } from '../../application/ports/backtest-store';
 import { canonicalJson } from '../../domain/shared/canonical-json';
 import { DEFAULT_BOOTSTRAP_CRITERION } from '../../domain/bootstrap/temporal-bootstrap';
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import { PrismaBacktestDataSource } from '../../infrastructure/persistence/prisma-backtest-store';
+import { cleanEngineVersion } from '../../infrastructure/version/git-engine-version';
 import { resourceReport } from './resource-report';
 
-const USAGE = `Usage: bootstrap --comparison <compare-report.json> [--draws 300] [--workers N] [--report <file.json>]
+const USAGE = `Usage: bootstrap --comparison <compare-report.json> [--draws 300] [--workers N] [--report <file.json>] [--allow-dirty]
 Temporal bootstrap by UTC weeks (seed 42, quantile 0.1, >= 285 successes out of 300) of the
 independent calibrated consensus against Poisson, per competition and market, on the test
 seasons at the principal horizon. Frozen choices come from the comparison report, which must
-have been produced with the default comparison configuration. Read-only, no network call.
+have been produced with the default comparison configuration, on the same dataset, from a
+committed tree. Refuses uncommitted changes unless --allow-dirty. Read-only, no network call.
 Requires ENGINE_DATABASE_URL (loaded from .env).`;
 
 async function main(): Promise<void> {
@@ -34,6 +37,7 @@ async function main(): Promise<void> {
       draws: { type: 'string' },
       workers: { type: 'string' },
       report: { type: 'string' },
+      'allow-dirty': { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
   });
@@ -41,9 +45,17 @@ async function main(): Promise<void> {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
+  const allowDirty = values['allow-dirty'] ?? false;
+  const engineVersion = cleanEngineVersion(allowDirty);
   const config = DEFAULT_COMPARISON_CONFIG;
-  const comparison = JSON.parse(readFileSync(values.comparison, 'utf8'));
-  const expected = new Sha256Hasher().sha256(canonicalJson(config));
+  const hasher = new Sha256Hasher();
+  const comparisonText = readFileSync(values.comparison, 'utf8');
+  const comparison = JSON.parse(comparisonText);
+  if (String(comparison.engineVersion).endsWith('-dirty') && !allowDirty)
+    throw new Error(
+      `The comparison report comes from an uncommitted tree (${comparison.engineVersion}).`,
+    );
+  const expected = hasher.sha256(canonicalJson(config));
   if (comparison.configSha256 !== expected) {
     throw new Error(
       'The comparison report was not produced with the default configuration.',
@@ -76,6 +88,11 @@ async function main(): Promise<void> {
   } finally {
     await prisma.$disconnect();
   }
+  const datasetSha256 = datasetFingerprint(datasets, hasher);
+  if (comparison.datasetSha256 !== datasetSha256)
+    throw new Error(
+      'The engine dataset differs from the one of the comparison report.',
+    );
   const ctx = prepareBootstrap(datasets, frozen);
   console.error(
     `weeks=${ctx.weeks.length} base perimeter ${JSON.stringify(ctx.basePerimeter)}`,
@@ -143,17 +160,37 @@ async function main(): Promise<void> {
       };
     },
   );
+  const provenance = {
+    engineVersion,
+    datasetSha256,
+    comparison: {
+      version: comparison.version as string,
+      engineVersion: comparison.engineVersion as string,
+      configSha256: comparison.configSha256 as string,
+      fileSha256: hasher.sha256(comparisonText),
+    },
+  };
+  // Fingerprint of everything computed (not of resources / worker count): equal across splits.
+  const resultSha256 = hasher.sha256(
+    canonicalJson({ ...report, provenance, predictions }),
+  );
   const resources = resourceReport(started);
+  console.log(`Engine ${engineVersion} | result ${resultSha256}`);
   for (const [code, byMarket] of Object.entries(report.results))
     for (const [market, s] of Object.entries(byMarket))
       console.log(
         `${code.padEnd(4)} ${market.padEnd(15)} ${s.verdict.padEnd(12)} successes=${s.successes}/${s.draws} q${s.quantile}=${s.gainQuantile?.toFixed(5) ?? '-'} mean=${s.gainMean?.toFixed(5) ?? '-'}`,
       );
+  for (const [code, p] of Object.entries(report.perimeterByDraw))
+    console.log(
+      `${code.padEnd(4)} perimeter base=${p.base} meanEvaluated=${p.meanEvaluated.toFixed(1)} min=${p.minEvaluated} exclusions=${JSON.stringify(p.exclusions)}`,
+    );
+  console.log(`Match successes ${JSON.stringify(report.matchSuccesses)}`);
   console.log(`Resources ${JSON.stringify({ ...resources, workers })}`);
   if (values.report) {
     writeFileSync(
       values.report,
-      `${JSON.stringify({ ...report, resources, workers, predictions })}\n`,
+      `${JSON.stringify({ ...report, provenance, resultSha256, resources, workers, predictions })}\n`,
     );
     console.log(`JSON report written to ${values.report}`);
   }

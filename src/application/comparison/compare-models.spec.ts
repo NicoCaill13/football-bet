@@ -295,7 +295,6 @@ describe('compareModels (in-memory, synthetic league)', () => {
       out.report.horizons[0].paired['DUAL_TEMPORAL-CHAMPION_POISSON/1X2'];
     expect(paired.count).toBe(out.report.horizons[0].perimeter);
     if (sel.config.eta === 0) expect(paired.meanDifference).toBe(0);
-    expect(out.report.manifests.DUAL_TEMPORAL).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('evaluates the consensus on test seasons; the incomplete Pinnacle series is never used', async () => {
@@ -316,29 +315,59 @@ describe('compareModels (in-memory, synthetic league)', () => {
       'poisson-independent-v1',
       'dixon-coles-two-stage-v1',
       'elo-1x2-v1',
-      'poisson-dual-temporal-v1',
       'consensus-v1-independent',
       'consensus-v1-with-market',
     ]);
-    // The dual time-scale challenger is persisted under the POISSON family, own manifest.
+    // Consensus series under their own families; the dual time-scale challenger is not persisted.
     expect(store.saved.map((s) => s.model)).toEqual([
       'POISSON',
       'DIXON_COLES',
       'ELO',
-      'POISSON',
-      'POISSON',
-      'POISSON',
+      'CONSENSUS_INDEPENDENT',
+      'CONSENSUS_WITH_MARKET',
     ]);
     const elo = store.saved.find((s) => s.model === 'ELO')!;
     expect(elo.predictions.length).toBeGreaterThan(0);
     expect('over25' in elo.predictions[0].probabilities).toBe(false);
+    const independent = store.saved.find(
+      (s) => s.model === 'CONSENSUS_INDEPENDENT',
+    )!;
+    expect(independent.predictions.length).toBeGreaterThan(0);
+    // All three markets archived (BTTS is the independent calibrated BTTS).
+    expect('bttsYes' in independent.predictions[0].probabilities).toBe(true);
     expect(Object.keys(out.report.manifests).sort()).toEqual([
       'CONSENSUS_INDEPENDENT',
       'CONSENSUS_WITH_MARKET',
       'DIXON_COLES',
-      'DUAL_TEMPORAL',
       'ELO',
       'POISSON',
+    ]);
+    expect(out.report.dualTemporalVersion).toBe('poisson-dual-temporal-v1');
+  });
+
+  it('persists only the requested families; manifests are reported for all', async () => {
+    const store = new MemoryStore();
+    const out = await compareModels({
+      source: new FakeSource(records),
+      markets: new FakeMarkets(quotes),
+      store,
+      hasher,
+      engineVersion: 'test-engine',
+      config: smallConfig,
+      persistModels: ['CONSENSUS_INDEPENDENT', 'CONSENSUS_WITH_MARKET'],
+    });
+    expect(store.saved.map((s) => s.model)).toEqual([
+      'CONSENSUS_INDEPENDENT',
+      'CONSENSUS_WITH_MARKET',
+    ]);
+    expect(store.manifests.map((m) => m.modelVersion)).toEqual([
+      'consensus-v1-independent',
+      'consensus-v1-with-market',
+    ]);
+    expect(Object.keys(out.report.manifests)).toHaveLength(5);
+    expect(Object.keys(out.report.persisted).sort()).toEqual([
+      'CONSENSUS_INDEPENDENT',
+      'CONSENSUS_WITH_MARKET',
     ]);
   });
 

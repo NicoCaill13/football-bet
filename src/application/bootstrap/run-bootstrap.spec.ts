@@ -130,7 +130,10 @@ describe('temporal bootstrap run', () => {
     };
     const prudent = prudentProbabilities(ctx, draws, loose);
     expect(prudent.size).toBe(ctx.basePerimeter.L1 + ctx.basePerimeter.PL);
-    const [matchId, first] = [...prudent.entries()][0];
+    // A match evaluated in every draw (early test matches may lose their Elo calibration).
+    const [matchId, first] = [...prudent.entries()].find(
+      ([, e]) => e.successes === 10,
+    )!;
     expect(first.probabilities).toHaveLength(5);
     const homeDraws = draws
       .map((d) => d.probabilities.get(matchId)![0])
@@ -141,12 +144,67 @@ describe('temporal bootstrap run', () => {
       draws,
       DEFAULT_BOOTSTRAP_CRITERION,
     );
-    expect([...strict.values()][0].prudent).toEqual([
+    expect(strict.get(matchId)!.prudent).toEqual([
       null,
       null,
       null,
       null,
       null,
     ]);
+  });
+
+  it('accounts for every base match of a draw: evaluated or excluded with a cause', () => {
+    const draws = [0, 1, 2, 3].map((i) => runBootstrapDraw(ctx, 42, i));
+    const report = summarizeBootstrap(ctx, draws, DEFAULT_BOOTSTRAP_CRITERION);
+    const base = ctx.basePerimeter.L1 + ctx.basePerimeter.PL;
+    let evaluated = 0;
+    let excluded = 0;
+    for (const d of draws)
+      for (const id of ctx.baseProbabilities.keys())
+        if (d.probabilities.has(id)) evaluated++;
+    for (const code of ['L1', 'PL']) {
+      const p = report.perimeterByDraw[code];
+      expect(p.base).toBe(ctx.basePerimeter[code]);
+      expect(p.minEvaluated).toBeLessThanOrEqual(p.meanEvaluated);
+      excluded += Object.values(p.exclusions).reduce((a, b) => a + b, 0);
+    }
+    expect(evaluated + excluded).toBe(draws.length * base);
+    const histogramTotal = Object.values(
+      report.matchSuccesses.histogram,
+    ).reduce((a, b) => a + b, 0);
+    expect(histogramTotal).toBe(base);
+    // 4 draws < 285: every match is below the floor.
+    expect(report.matchSuccesses.belowFloor).toBe(base);
+    const prudent = prudentProbabilities(
+      ctx,
+      draws,
+      DEFAULT_BOOTSTRAP_CRITERION,
+    );
+    for (const entry of prudent.values()) {
+      const lost = Object.values(entry.exclusions).reduce((a, b) => a + b, 0);
+      expect(entry.successes + lost).toBe(draws.length);
+    }
+  });
+
+  it('re-estimates Elo in each draw (1X2 of an Elo-weighted pool moves with the draw)', () => {
+    const frozenEloOnly: FrozenChoices = {
+      ...frozen,
+      independent: {
+        ...frozen.independent,
+        MATCH_RESULT: {
+          sources: ['ELO'],
+          weights: [1],
+          calibration: [1, 0, 0],
+        },
+      },
+    };
+    const eloCtx = prepareBootstrap(datasets, frozenEloOnly);
+    const draw = runBootstrapDraw(eloCtx, 42, 0);
+    let moved = 0;
+    for (const [id, p] of draw.probabilities) {
+      const b = eloCtx.baseProbabilities.get(id)!;
+      if (p[0] !== b[0]) moved++;
+    }
+    expect(moved).toBeGreaterThan(0);
   });
 });

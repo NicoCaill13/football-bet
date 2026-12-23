@@ -30,7 +30,13 @@ export interface ManifestRecord {
   readonly artifactIds: readonly string[];
 }
 
-export type PredictionModel = 'POISSON' | 'DIXON_COLES' | 'ELO';
+/** Model families stored in Prediction.model (two Stage 2 consensus series, spec 9.1). */
+export type PredictionModel =
+  | 'POISSON'
+  | 'DIXON_COLES'
+  | 'ELO'
+  | 'CONSENSUS_INDEPENDENT'
+  | 'CONSENSUS_WITH_MARKET';
 
 /** 1X2 only (Elo never predicts Over/Under or BTTS). */
 export interface MatchResultProbabilities {

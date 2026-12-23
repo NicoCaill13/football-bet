@@ -28,6 +28,12 @@ export interface EloEvent {
   readonly awayGoals: number;
   /** Instant from which the result may be used (mode-specific effective availability). */
   readonly availableAt: Instant;
+  /**
+   * Temporal bootstrap: number of copies of the event (its week drawn k times, default 1). The
+   * update is applied k times in a row, as if the result appeared k times in the stream; events
+   * of multiplicity 0 are left out by the caller.
+   */
+  readonly copies?: number;
 }
 
 interface TeamRating {
@@ -111,6 +117,14 @@ export class EloRunner {
   }
 
   private apply(e: EloEvent): void {
+    const copies = e.copies ?? 1;
+    if (!(Number.isInteger(copies) && copies >= 1)) {
+      throw new RangeError('EloEvent.copies must be a positive integer.');
+    }
+    for (let c = 0; c < copies; c += 1) this.applyOnce(e);
+  }
+
+  private applyOnce(e: EloEvent): void {
     const season = seasonStartYear(e.seasonLabel);
     const rh = this.ratingFor(e.homeTeamId, e.seasonLabel);
     const ra = this.ratingFor(e.awayTeamId, e.seasonLabel);

@@ -1,5 +1,5 @@
-import { DIXON_COLES_VERSION } from '../../domain/model/dixon-coles';
 import { DUAL_TEMPORAL_VERSION } from '../../domain/model/dual-temporal';
+import { DIXON_COLES_VERSION } from '../../domain/model/dixon-coles';
 import { EloConfig, ELO_VERSION } from '../../domain/model/elo';
 import {
   DEFAULT_ORDERED_LOGIT_SETTINGS,
@@ -70,7 +70,9 @@ import { GoalModelConfig, GoalRow, runGoalModels } from './goal-models';
 // v2: constant validation perimeter for grid selection, Elo skips reported.
 // v3: margin removal methods. v4: dual time-scale challenger (DUAL_TEMPORAL).
 // v5: consensus and output calibration (independent / with market).
-export const COMPARISON_VERSION = 'champion-challenger-v5';
+// v6: consensus series persisted under their own model families; the dual time-scale challenger
+//     is reported only (eta = 0 reproduces the champion, nothing new to archive).
+export const COMPARISON_VERSION = 'champion-challenger-v6';
 const MODE = 'ESTIMATED_SIMULATION' as const;
 
 export interface ComparisonConfig {
@@ -309,6 +311,8 @@ export interface HorizonComparison {
 export interface ComparisonReport {
   readonly version: string;
   readonly marginRemovalVersion: string;
+  /** Dual time-scale challenger: reported only, not persisted (eta = 0 is the champion). */
+  readonly dualTemporalVersion: string;
   readonly engineVersion: string;
   readonly datasetSha256: string;
   readonly configSha256: string;
@@ -345,12 +349,16 @@ interface LeagueContext {
   readonly quotes: ReadonlyMap<string, readonly MarketQuote[]>;
 }
 
-/** Persisted series: the three Lot 3 families plus the dual time-scale challenger. */
-type PersistedModel =
-  | PredictionModel
-  | 'DUAL_TEMPORAL'
-  | 'CONSENSUS_INDEPENDENT'
-  | 'CONSENSUS_WITH_MARKET';
+/** Persisted series: the three Lot 3 families plus the two consensus families (spec 9.1). */
+type PersistedModel = PredictionModel;
+
+const PERSISTED_MODELS: readonly PersistedModel[] = [
+  'POISSON',
+  'DIXON_COLES',
+  'ELO',
+  'CONSENSUS_INDEPENDENT',
+  'CONSENSUS_WITH_MARKET',
+];
 
 const keyOf = (c: GoalModelConfig): string =>
   `${c.halfLifeDays}|${c.nu}|${c.promotedTeamPrior}|${c.xiPerDay ?? ''}`;
@@ -375,6 +383,8 @@ export async function compareModels(deps: {
   readonly engineVersion: string;
   readonly config?: ComparisonConfig;
   readonly persist?: boolean;
+  /** Families to persist when persist is on (default: all); manifests are reported for all. */
+  readonly persistModels?: readonly PersistedModel[];
   readonly onProgress?: (message: string) => void;
 }): Promise<{ report: ComparisonReport; rhoTraces: RhoTraceLine[] }> {
   const config = deps.config ?? DEFAULT_COMPARISON_CONFIG;
@@ -675,7 +685,6 @@ export async function compareModels(deps: {
     POISSON: [],
     DIXON_COLES: [],
     ELO: [],
-    DUAL_TEMPORAL: [],
     CONSENSUS_INDEPENDENT: [],
     CONSENSUS_WITH_MARKET: [],
   };
@@ -728,10 +737,6 @@ export async function compareModels(deps: {
         );
     for (const { code, row } of eloIdx.values())
       persistRows.ELO.push(toRecord(row, scope(code), row.probabilities));
-    for (const { code, row } of dualIdx.values())
-      persistRows.DUAL_TEMPORAL.push(
-        toRecord(row, scope(code), row.variants.get(dualKey)!),
-      );
 
     // Constant perimeter on the test seasons.
     const perimeterIds = [...pIdx.keys()]
@@ -1170,7 +1175,7 @@ export async function compareModels(deps: {
   const datasets = [...leagues.values()].map((l) => l.dataset);
   const datasetSha256 = datasetFingerprint(datasets, deps.hasher);
   const configSha256 = deps.hasher.sha256(canonicalJson(config));
-  const selected = (m: 'poisson' | 'dixonColes' | 'elo' | 'dualTemporal') =>
+  const selected = (m: 'poisson' | 'dixonColes' | 'elo') =>
     Object.fromEntries(
       selections.map((s) => [horizonLabel(s.horizonMinutes), s[m].config]),
     );
@@ -1212,22 +1217,8 @@ export async function compareModels(deps: {
         selectedByHorizon: selected('elo'),
       },
     },
-    // Poisson rates from blended strengths: persisted under the POISSON family, own manifest.
-    DUAL_TEMPORAL: {
-      family: 'POISSON',
-      modelVersion: DUAL_TEMPORAL_VERSION,
-      config: {
-        model: 'DUAL_TEMPORAL',
-        long: config.champion,
-        selectedByHorizon: selected('dualTemporal'),
-        solver: { version: POISSON_SOLVER_VERSION, ...DEFAULT_SOLVER_SETTINGS },
-        residualMassLimit: RESIDUAL_MASS_LIMIT,
-      },
-    },
-    // Consensus series: no CONSENSUS model family in the schema (no migration in Stage 2C);
-    // stored under POISSON, identified by model version and manifest, never mixed with Poisson.
     CONSENSUS_INDEPENDENT: {
-      family: 'POISSON',
+      family: 'CONSENSUS_INDEPENDENT',
       modelVersion: `${CONSENSUS_VERSION}-independent`,
       config: {
         model: 'CONSENSUS_INDEPENDENT',
@@ -1242,7 +1233,7 @@ export async function compareModels(deps: {
       },
     },
     CONSENSUS_WITH_MARKET: {
-      family: 'POISSON',
+      family: 'CONSENSUS_WITH_MARKET',
       modelVersion: `${CONSENSUS_VERSION}-with-market`,
       config: {
         model: 'CONSENSUS_WITH_MARKET',
@@ -1260,14 +1251,8 @@ export async function compareModels(deps: {
   };
   const manifests: Record<string, string> = {};
   const persisted: Record<string, { inserted: number; existing: number }> = {};
-  for (const model of [
-    'POISSON',
-    'DIXON_COLES',
-    'ELO',
-    'DUAL_TEMPORAL',
-    'CONSENSUS_INDEPENDENT',
-    'CONSENSUS_WITH_MARKET',
-  ] as const) {
+  const toPersist = new Set(deps.persistModels ?? PERSISTED_MODELS);
+  for (const model of PERSISTED_MODELS) {
     const spec = modelSpecs[model];
     const fullConfig = {
       comparison: COMPARISON_VERSION,
@@ -1285,7 +1270,7 @@ export async function compareModels(deps: {
       hasher: deps.hasher,
     });
     manifests[model] = manifest.manifestSha256;
-    if (deps.persist === false) continue;
+    if (deps.persist === false || !toPersist.has(model)) continue;
     const manifestId = await deps.store.saveManifest(manifest);
     persisted[model] = await deps.store.savePredictions(
       manifestId,
@@ -1298,6 +1283,7 @@ export async function compareModels(deps: {
     report: {
       version: COMPARISON_VERSION,
       marginRemovalVersion: MARGIN_REMOVAL_VERSION,
+      dualTemporalVersion: DUAL_TEMPORAL_VERSION,
       engineVersion: deps.engineVersion,
       datasetSha256,
       configSha256,

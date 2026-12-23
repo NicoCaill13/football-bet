@@ -44,6 +44,11 @@ export interface FitMatch {
    * (a positive integer) when resampling. Matches of multiplicity 0 are left out by the caller.
    */
   readonly weight: number;
+  /**
+   * Number of copies the row stands for (temporal-bootstrap multiplicity k, default 1): weight is
+   * the total weight k * w of the copies. Only N_eff uses it, counting k copies of weight w.
+   */
+  readonly copies?: number;
 }
 
 export interface FitProblem {
@@ -68,7 +73,7 @@ export interface PoissonFit {
     readonly objective: number;
     readonly weightSum: number;
     readonly matchCount: number;
-    /** Per team: (sum w)^2 / sum w^2 over its weighted matches; 0 without matches. */
+    /** Per team: (sum w)^2 / sum w^2 over its weighted match copies; 0 without matches. */
     readonly effectiveMatches: Float64Array;
   };
 }
@@ -234,7 +239,8 @@ function validate(problem: FitProblem): FitError | null {
       m.home === m.away ||
       !goalsOk(m.homeGoals) ||
       !goalsOk(m.awayGoals) ||
-      !(m.weight > 0 && Number.isFinite(m.weight))
+      !(m.weight > 0 && Number.isFinite(m.weight)) ||
+      (m.copies !== undefined && !(Number.isInteger(m.copies) && m.copies >= 1))
     ) {
       return 'INVALID_INPUT';
     }
@@ -350,8 +356,9 @@ export function fitPoisson(
   const sw2 = new Float64Array(n);
   for (const m of problem.matches) {
     for (const i of [m.home, m.away]) {
+      // k copies of weight w = weight / k: sum w = weight, sum w^2 = weight^2 / k.
       sw[i] += m.weight;
-      sw2[i] += m.weight * m.weight;
+      sw2[i] += (m.weight * m.weight) / (m.copies ?? 1);
     }
   }
   const effectiveMatches = new Float64Array(n);
