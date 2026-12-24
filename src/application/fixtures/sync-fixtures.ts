@@ -76,6 +76,8 @@ export const FOOTBALL_DATA_ORG_SEED: ReferenceSeed = {
     SA: 'SA',
     BL1: 'BUN',
     CL: 'UCL',
+    PPL: 'PPL',
+    DED: 'DED',
   },
 };
 

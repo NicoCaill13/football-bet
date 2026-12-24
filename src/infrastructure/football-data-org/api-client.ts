@@ -13,6 +13,9 @@ export const ALLOWED_COMPETITION_CODES = [
   'SA',
   'BL1',
   'CL',
+  // Context leagues: club strengths only, never forecast.
+  'PPL',
+  'DED',
 ] as const;
 export type AllowedCompetitionCode = (typeof ALLOWED_COMPETITION_CODES)[number];
 
@@ -42,8 +45,8 @@ export type ApiRequest =
 export class ForbiddenRequestError extends Error {}
 
 const PATH_ALLOWLIST: readonly RegExp[] = [
-  /^\/v4\/competitions\/(FL1|PD|PL|SA|BL1|CL)$/,
-  /^\/v4\/competitions\/(FL1|PD|PL|SA|BL1|CL)\/matches$/,
+  /^\/v4\/competitions\/(FL1|PD|PL|SA|BL1|CL|PPL|DED)$/,
+  /^\/v4\/competitions\/(FL1|PD|PL|SA|BL1|CL|PPL|DED)\/matches$/,
 ];
 
 /**

@@ -270,12 +270,12 @@ describe('Champions League sync (integration, synthetic payloads)', () => {
     duration: 'REGULAR',
     fullTime: { home, away },
   });
-  const sync = (seasonStartYear: number) =>
+  const sync = (seasonStartYear: number, code = 'CL') =>
     syncFixtures({
       source,
       store: new PrismaHistoryStore(prisma),
       clock,
-      targets: [{ providerCompetitionCode: 'CL', seasonStartYear }],
+      targets: [{ providerCompetitionCode: code, seasonStartYear }],
     });
   const stored = async (externalId: string) => {
     const mapping = await prisma.providerEntityMapping.findFirst({
@@ -459,5 +459,43 @@ describe('Champions League sync (integration, synthetic payloads)', () => {
       expect(m.scheduleVersions[0].availabilityQuality).toBe('OBSERVED');
       expect(m.resultVersions[0].resultAvailabilityQuality).toBe('OBSERVED');
     }
+  });
+
+  it('stores a context league with the same availability rule', async () => {
+    source.payload = {
+      matches: [
+        cup(
+          21,
+          2025,
+          'REGULAR_SEASON',
+          '2025-09-20T19:00:00Z',
+          ALPHA,
+          BETA,
+          regular(2, 1),
+        ),
+      ],
+    };
+    const past = (await sync(2025, 'PPL')).batches[0];
+    expect([past.competitionCode, past.estimatedResultVersions]).toEqual([
+      'PPL',
+      1,
+    ]);
+    source.payload = {
+      matches: [
+        cup(
+          22,
+          2026,
+          'REGULAR_SEASON',
+          '2026-09-20T19:00:00Z',
+          ALPHA,
+          BETA,
+          regular(0, 0),
+        ),
+      ],
+    };
+    const current = (await sync(2026, 'PPL')).batches[0];
+    expect([current.matchesCreated, current.estimatedResultVersions]).toEqual([
+      1, 0,
+    ]);
   });
 });

@@ -1,3 +1,4 @@
+import { assertForecastable } from '../../domain/competition/competition-catalog';
 import { buildScopeKey } from '../../domain/identity/identity-resolution';
 import {
   buildLeagueTimeline,
@@ -108,6 +109,7 @@ export async function predictUpcoming(deps: {
   readonly config?: PredictUpcomingConfig;
 }): Promise<PredictUpcomingReport> {
   const config = deps.config ?? DEFAULT_PREDICT_UPCOMING_CONFIG;
+  assertForecastable(config.competitions);
   const decisionAt = await deps.publications.databaseNow();
   const windowEndAt = (decisionAt + config.windowDays * MS_PER_DAY) as Instant;
 

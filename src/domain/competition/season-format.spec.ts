@@ -12,25 +12,30 @@ describe('season formats', () => {
     expect(league?.stages.GROUP_STAGE).toBeUndefined();
   });
 
-  it('declares finals, and only finals, as neutral', () => {
+  it('declares UCL finals, and nothing else, as neutral', () => {
     for (const f of SEASON_FORMATS) {
       const neutral = Object.entries(f.stages)
         .filter(([, s]) => s.isNeutralVenue)
         .map(([code]) => code);
-      expect(neutral).toEqual(['FINAL']);
+      expect(neutral).toEqual(f.competitionCode === 'UCL' ? ['FINAL'] : []);
     }
   });
 
   it('reconstructs availability for 2023 to 2025 only, never for 2026-2027', () => {
-    expect(
-      SEASON_FORMATS.filter((f) => f.availability === 'RECONSTRUCTED').map(
-        (f) => f.seasonLabel,
-      ),
-    ).toEqual(['2023-2024', '2024-2025', '2025-2026']);
-    expect(findSeasonFormat('UCL', '2026-2027')?.availability).toBe('OBSERVED');
+    for (const code of ['UCL', 'PPL', 'DED']) {
+      expect(
+        SEASON_FORMATS.filter(
+          (f) =>
+            f.competitionCode === code && f.availability === 'RECONSTRUCTED',
+        ).map((f) => f.seasonLabel),
+      ).toEqual(['2023-2024', '2024-2025', '2025-2026']);
+      expect(findSeasonFormat(code, '2026-2027')?.availability).toBe(
+        'OBSERVED',
+      );
+    }
   });
 
-  it('knows no format for leagues, blocked cups or undeclared seasons', () => {
+  it('knows no format for CSV leagues, blocked cups or undeclared seasons', () => {
     expect(findSeasonFormat('PL', '2024-2025')).toBeNull();
     expect(findSeasonFormat('UEL', '2024-2025')).toBeNull();
     expect(findSeasonFormat('UECL', '2024-2025')).toBeNull();

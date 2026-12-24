@@ -1,12 +1,12 @@
 /**
- * V1.0 competition reference catalog.
+ * V1.0 competition reference catalog, plus the context leagues that feed UCL club strengths.
  *
  * Internal codes only: provider codes (e.g. football-data.co.uk divisions) are mapped through
  * ProviderEntityMapping, never here. Competition-specific behaviour belongs in configuration,
  * not in code branching on these codes.
  */
 export type CompetitionCode =
-  'L1' | 'LL' | 'PL' | 'SA' | 'BUN' | 'UCL' | 'UEL' | 'UECL';
+  'L1' | 'LL' | 'PL' | 'SA' | 'BUN' | 'UCL' | 'UEL' | 'UECL' | 'PPL' | 'DED';
 
 export type CompetitionKind = 'DOMESTIC_LEAGUE' | 'CONTINENTAL_CLUB';
 
@@ -14,8 +14,10 @@ export type CompetitionKind = 'DOMESTIC_LEAGUE' | 'CONTINENTAL_CLUB';
  * IN_PIPELINE: part of the current stage pipeline (historical ingestion, fixture sync, prediction).
  * DECLARED_OUT_OF_PIPELINE: declared for V1.0, outside the Stage 1 pipeline. Says nothing about
  * source availability. Consumers must skip it and report it as not covered, never fail on it.
+ * CONTEXT_ONLY: results stored to estimate club strengths; never forecast nor evaluated.
  */
-export type CompetitionStatus = 'IN_PIPELINE' | 'DECLARED_OUT_OF_PIPELINE';
+export type CompetitionStatus =
+  'IN_PIPELINE' | 'DECLARED_OUT_OF_PIPELINE' | 'CONTEXT_ONLY';
 
 export interface CompetitionDefinition {
   readonly code: CompetitionCode;
@@ -74,4 +76,30 @@ export const COMPETITION_CATALOG: readonly CompetitionDefinition[] =
       kind: 'CONTINENTAL_CLUB',
       status: 'DECLARED_OUT_OF_PIPELINE',
     },
+    {
+      code: 'PPL',
+      name: 'Primeira Liga',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
+    {
+      code: 'DED',
+      name: 'Eredivisie',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
   ] as const satisfies readonly CompetitionDefinition[]);
+
+export class CompetitionNotForecastableError extends Error {}
+
+/** Every run producing forecasts calls this first: only IN_PIPELINE competitions pass. */
+export function assertForecastable(codes: readonly string[]): void {
+  for (const code of codes) {
+    const status = COMPETITION_CATALOG.find((c) => c.code === code)?.status;
+    if (status !== 'IN_PIPELINE') {
+      throw new CompetitionNotForecastableError(
+        `No forecast allowed for ${code}: ${status ?? 'UNKNOWN_COMPETITION'}.`,
+      );
+    }
+  }
+}

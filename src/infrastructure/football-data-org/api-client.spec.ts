@@ -50,13 +50,23 @@ describe('football-data.org allowlist (no live endpoint)', () => {
     'https://api.football-data.org/v4/competitions/UCL/matches?season=2026&status=TIMED',
     'https://api.football-data.org/v4/competitions/UCL',
     'https://api.football-data.org/v4/competitions/EL',
-    'https://api.football-data.org/v4/competitions/PPL/matches?season=2025&status=FINISHED',
-    'https://api.football-data.org/v4/competitions/DED/matches?season=2025&status=FINISHED',
+    'https://api.football-data.org/v4/competitions/ELC/matches?season=2025&status=FINISHED',
+    'https://api.football-data.org/v4/competitions/PPL/matches?season=2025&status=LIVE',
     'https://api.football-data.org/v4/competitions/FL1/teams',
     'https://api.football-data.org/v4/teams/524/matches?status=TIMED',
     'https://evil.example.org/v4/competitions/FL1/matches?season=2026&status=TIMED',
   ])('refuses %s', (raw) => {
     expect(() => assertAllowedUrl(new URL(raw))).toThrow(ForbiddenRequestError);
+  });
+
+  it.each(['PPL', 'DED'])('allows the %s context league', (code) => {
+    expect(() =>
+      assertAllowedUrl(
+        new URL(
+          `https://api.football-data.org/v4/competitions/${code}/matches?season=2025&status=FINISHED`,
+        ),
+      ),
+    ).not.toThrow();
   });
 
   it('builds the only allowed matches request, with a mandatory pre-match status filter', () => {

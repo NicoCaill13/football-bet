@@ -1,3 +1,4 @@
+import { assertForecastable } from '../../domain/competition/competition-catalog';
 import { buildScopeKey } from '../../domain/identity/identity-resolution';
 import {
   buildLeagueTimeline,
@@ -229,6 +230,7 @@ export async function runPoissonBacktest(deps: {
   readonly config?: PoissonBacktestConfig;
 }): Promise<PoissonBacktestReport> {
   const config = deps.config ?? DEFAULT_POISSON_BACKTEST_CONFIG;
+  assertForecastable(config.competitions);
   const datasets: LeagueDataset[] = [];
   for (const code of config.competitions) {
     datasets.push(await deps.source.loadLeague(code));

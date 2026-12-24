@@ -2,10 +2,10 @@ import { SeasonLabel } from '../history/season';
 import { CompetitionCode } from './competition-catalog';
 
 /**
- * Versioned cup formats (spec 4.4). Competition-specific facts live here as data; consumers look
+ * Versioned formats of seasons synced from football-data.org history (spec 4.4). Competition-specific facts live here as data; consumers look
  * a season up and never branch on a competition code.
  */
-export const SEASON_FORMAT_VERSION = 'season-format-v1';
+export const SEASON_FORMAT_VERSION = 'season-format-v2';
 
 /** ROUND_ROBIN: group or league phase. TWO_LEGGED: tie over two matches. SINGLE_MATCH: final. */
 export type StageKind = 'ROUND_ROBIN' | 'TWO_LEGGED' | 'SINGLE_MATCH';
@@ -54,6 +54,36 @@ const UCL_LEAGUE_PHASE: SeasonFormat['stages'] = {
   FINAL: NEUTRAL_FINAL,
 };
 
+const LEAGUE: SeasonFormat['stages'] = { REGULAR_SEASON: ROUND_ROBIN };
+
+/** Context leagues follow the UCL rule: 2023 to 2025 reconstructed, 2026-2027 observed. */
+const contextLeague = (competitionCode: CompetitionCode): SeasonFormat[] => [
+  {
+    competitionCode,
+    seasonLabel: '2023-2024',
+    availability: 'RECONSTRUCTED',
+    stages: LEAGUE,
+  },
+  {
+    competitionCode,
+    seasonLabel: '2024-2025',
+    availability: 'RECONSTRUCTED',
+    stages: LEAGUE,
+  },
+  {
+    competitionCode,
+    seasonLabel: '2025-2026',
+    availability: 'RECONSTRUCTED',
+    stages: LEAGUE,
+  },
+  {
+    competitionCode,
+    seasonLabel: '2026-2027',
+    availability: 'OBSERVED',
+    stages: LEAGUE,
+  },
+];
+
 export const SEASON_FORMATS: readonly SeasonFormat[] = Object.freeze([
   {
     competitionCode: 'UCL',
@@ -79,6 +109,8 @@ export const SEASON_FORMATS: readonly SeasonFormat[] = Object.freeze([
     availability: 'OBSERVED',
     stages: UCL_LEAGUE_PHASE,
   },
+  ...contextLeague('PPL'),
+  ...contextLeague('DED'),
 ]);
 
 export function findSeasonFormat(

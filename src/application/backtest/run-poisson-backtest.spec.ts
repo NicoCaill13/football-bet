@@ -103,7 +103,7 @@ const hasher: Hasher = {
   sha256: (t) => createHash('sha256').update(t, 'utf8').digest('hex'),
 };
 
-const config = { ...DEFAULT_POISSON_BACKTEST_CONFIG, competitions: ['XX'] };
+const config = { ...DEFAULT_POISSON_BACKTEST_CONFIG, competitions: ['L1'] };
 
 describe('runPoissonBacktest', () => {
   it('is reproducible: identical inputs give the same manifest and predictions', async () => {
@@ -219,9 +219,9 @@ describe('runPoissonBacktest', () => {
       [...store.predictions.values()].map((p) => p.scopeKey),
     );
     expect([...scopes].sort()).toEqual([
-      'competition=XX;horizon=H-10min;perimeter=ESTIMATED_SIMULATION',
-      'competition=XX;horizon=H-1h;perimeter=ESTIMATED_SIMULATION',
-      'competition=XX;horizon=H-24h;perimeter=ESTIMATED_SIMULATION',
+      'competition=L1;horizon=H-10min;perimeter=ESTIMATED_SIMULATION',
+      'competition=L1;horizon=H-1h;perimeter=ESTIMATED_SIMULATION',
+      'competition=L1;horizon=H-24h;perimeter=ESTIMATED_SIMULATION',
     ]);
     for (const p of store.predictions.values()) {
       expect(p.decisionAt).toBeLessThan(p.lockAt);

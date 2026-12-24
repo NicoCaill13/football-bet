@@ -13,7 +13,7 @@ import { FootballDataOrgFixtureSource } from '../../infrastructure/football-data
 import { PrismaHistoryStore } from '../../infrastructure/persistence/prisma-history-store';
 import { resourceReport } from './resource-report';
 
-const USAGE = `Usage: sync-fixtures [--competitions FL1,PD,PL,SA,BL1,CL] [--seasons 2026] [--report <file.json>]
+const USAGE = `Usage: sync-fixtures [--competitions FL1,PD,PL,SA,BL1,CL,PPL,DED] [--seasons 2026] [--report <file.json>]
 Pre-match calendars and finished results from football-data.org (free tier, no live endpoint).
 Requires ENGINE_DATABASE_URL and FOOTBALL_DATA_ORG_API_KEY (loaded from .env).
 Default season: the season containing today (July to June).`;
