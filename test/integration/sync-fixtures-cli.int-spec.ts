@@ -1,16 +1,22 @@
 import { join } from 'node:path';
 import { PrismaClient } from '.prisma/engine-client';
+import { databaseNow } from '../../src/infrastructure/persistence/database-now';
 import { createTestClient, truncateAll } from './engine-test-db';
 import { runCli } from './run-cli';
 
 describe('sync-fixtures CLI (integration, synthetic replies)', () => {
   let prisma: PrismaClient;
-  const sync = (args: string[], failing = '') =>
+  const sync = (
+    args: string[],
+    failing = '',
+    env: Record<string, string> = {},
+  ) =>
     runCli('sync-fixtures', args, {
       preload: join(__dirname, 'fake-football-data-org.ts'),
       env: {
         FOOTBALL_DATA_ORG_API_KEY: 'synthetic-key',
         FAKE_FDORG_FAILING: failing,
+        ...env,
       },
     });
   const statuses = async () =>
@@ -43,5 +49,23 @@ describe('sync-fixtures CLI (integration, synthetic replies)', () => {
     expect(run.code).toBe(0);
     expect(await statuses()).toEqual(['COMPLETED']);
     expect(await prisma.sourceArtifactCollection.count()).toBe(8);
+  }, 60_000);
+
+  it('dates the collection with the database clock, whatever the system clock says', async () => {
+    const before = await databaseNow(prisma);
+    const run = sync(['--competitions', 'PL'], '', { FAKE_CLOCK_SHIFT_H: '3' });
+    expect(run.code).toBe(0);
+    const c = await prisma.sourceCollection.findFirstOrThrow({
+      include: { artifacts: true },
+    });
+    const after = await databaseNow(prisma);
+    for (const at of [
+      c.startedAt,
+      c.completedAt!,
+      c.artifacts[0].collectedAt,
+    ]) {
+      expect(at.getTime()).toBeGreaterThanOrEqual(before);
+      expect(at.getTime()).toBeLessThanOrEqual(after);
+    }
   }, 60_000);
 });

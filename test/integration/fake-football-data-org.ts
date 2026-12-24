@@ -1,8 +1,12 @@
 /**
  * Preloaded by the CLI tests: replaces the network with synthetic football-data.org replies.
  * FAKE_FDORG_FAILING lists the competition codes answering HTTP 500; waits are skipped.
+ * FAKE_CLOCK_SHIFT_H moves the system clock ahead of the database clock.
  */
 const failing = (process.env.FAKE_FDORG_FAILING ?? '').split(',');
+const shiftMs = Number(process.env.FAKE_CLOCK_SHIFT_H ?? 0) * 3_600_000;
+const realNow = Date.now.bind(Date);
+Date.now = () => realNow() + shiftMs;
 const realSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = ((fn: () => void) =>
   realSetTimeout(fn, 0)) as unknown as typeof setTimeout;

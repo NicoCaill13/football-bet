@@ -9,6 +9,7 @@ import {
 } from '../../infrastructure/football-data-org/api-client';
 import { readFootballDataOrgApiKey } from '../../infrastructure/football-data-org/api-key';
 import { FootballDataOrgFixtureSource } from '../../infrastructure/football-data-org/fixture-source';
+import { databaseNow } from '../../infrastructure/persistence/database-now';
 import { PrismaHistoryStore } from '../../infrastructure/persistence/prisma-history-store';
 import { resourceReport } from './resource-report';
 import { runCli, withPrisma, writeJsonReport } from './cli';
@@ -62,7 +63,7 @@ async function main(): Promise<void> {
     const report = await syncFixtures({
       source: new FootballDataOrgFixtureSource(client),
       store: new PrismaHistoryStore(prisma),
-      clock,
+      now: () => databaseNow(prisma),
       targets: competitions.flatMap((code) =>
         seasons.map((seasonStartYear) => ({
           providerCompetitionCode: code,

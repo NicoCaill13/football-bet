@@ -27,7 +27,6 @@ import {
   findOrCreateMatch,
   recordMatchFacts,
 } from '../matches/record-match-facts';
-import { Clock } from '../ports/clock';
 import { FixtureBatch, FixtureSource } from '../ports/fixture-source';
 import {
   CollectionId,
@@ -216,18 +215,19 @@ function unusableBatchFailure(batch: FixtureBatch): SyncFailure {
 export async function syncFixtures(deps: {
   readonly source: FixtureSource;
   readonly store: HistoryStore;
-  readonly clock: Clock;
+  /** Database clock: the freshness check before publication compares against the same one. */
+  readonly now: () => Promise<Instant>;
   readonly targets: readonly SyncTarget[];
   /** Minimum exactly agreeing finished matches to propose a team candidate. */
   readonly minAgreeingMatches?: number;
 }): Promise<SyncReport> {
-  const { source, store, clock } = deps;
+  const { source, store, now } = deps;
   const minAgreeing = deps.minAgreeingMatches ?? MIN_AGREEING_MATCHES;
   const providerId = await store.seedReference(FOOTBALL_DATA_ORG_SEED);
   const collectionId = await store.openCollection({
     providerId,
     toolVersion: source.toolVersion,
-    startedAt: clock.now(),
+    startedAt: await now(),
     kind: 'API_SYNC',
   });
   const batches: SyncBatchReport[] = [];
@@ -244,7 +244,7 @@ export async function syncFixtures(deps: {
         batches.push(fetchFailure(target, error));
         continue;
       }
-      const collectedAt = clock.now();
+      const collectedAt = await now();
       batches.push(
         await store.inTransaction((uow) =>
           applyBatch(uow, batch, {
@@ -258,9 +258,9 @@ export async function syncFixtures(deps: {
       );
     }
     status = batches.some((b) => b.failure !== null) ? 'FAILED' : 'COMPLETED';
-    await store.closeCollection(collectionId, status, clock.now());
+    await store.closeCollection(collectionId, status, await now());
   } catch (error) {
-    await store.closeCollection(collectionId, 'FAILED', clock.now());
+    await store.closeCollection(collectionId, 'FAILED', await now());
     throw error;
   }
   return { collectionId, toolVersion: source.toolVersion, status, batches };

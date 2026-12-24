@@ -83,7 +83,7 @@ describe('football-data.org fixture sync (integration, synthetic payloads)', () 
     syncFixtures({
       source,
       store: new PrismaHistoryStore(prisma),
-      clock,
+      now: async () => clock.now(),
       targets: [{ providerCompetitionCode: 'FL1', seasonStartYear: 2019 }],
       minAgreeingMatches: 1,
     });
@@ -275,7 +275,7 @@ describe('Champions League sync (integration, synthetic payloads)', () => {
     syncFixtures({
       source,
       store: new PrismaHistoryStore(prisma),
-      clock,
+      now: async () => clock.now(),
       targets: [{ providerCompetitionCode: code, seasonStartYear }],
     });
   const stored = async (externalId: string) => {
