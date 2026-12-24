@@ -12,6 +12,7 @@ import {
 } from '../../application/bootstrap/run-bootstrap';
 import { DEFAULT_COMPARISON_CONFIG } from '../../application/comparison/comparison-config';
 import { datasetFingerprint } from '../../application/manifests/manifest-builder';
+import { parseComparisonReport } from '../../application/reports/comparison-report-dto';
 import { LeagueDataset } from '../../application/ports/league-data-source';
 import { canonicalJson } from '../../domain/shared/canonical-json';
 import { DEFAULT_BOOTSTRAP_CRITERION } from '../../domain/bootstrap/temporal-bootstrap';
@@ -52,8 +53,8 @@ async function main(): Promise<void> {
   const config = DEFAULT_COMPARISON_CONFIG;
   const hasher = new Sha256Hasher();
   const comparisonText = readFileSync(values.comparison, 'utf8');
-  const comparison = JSON.parse(comparisonText);
-  if (String(comparison.engineVersion).endsWith('-dirty') && !allowDirty)
+  const comparison = parseComparisonReport(comparisonText);
+  if (comparison.engineVersion.endsWith('-dirty') && !allowDirty)
     throw new Error(
       `The comparison report comes from an uncommitted tree (${comparison.engineVersion}).`,
     );
@@ -159,9 +160,9 @@ async function main(): Promise<void> {
     engineVersion,
     datasetSha256,
     comparison: {
-      version: comparison.version as string,
-      engineVersion: comparison.engineVersion as string,
-      configSha256: comparison.configSha256 as string,
+      version: comparison.version,
+      engineVersion: comparison.engineVersion,
+      configSha256: comparison.configSha256,
       fileSha256: hasher.sha256(comparisonText),
     },
   };
