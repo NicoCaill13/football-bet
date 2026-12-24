@@ -1,6 +1,5 @@
-// Pre-match prediction engine V1.0: dedicated schema, isolated from the frozen legacy schema
-// (prisma/schema.prisma). Every Prisma command targeting this file must pass
-// `--schema prisma/engine/schema.prisma` explicitly.
+// Pre-match prediction engine V1.0: only schema of the repository. Every Prisma
+// command must pass `--schema prisma/engine/schema.prisma` explicitly.
 //
 // Conventions
 // - Internal identifiers are UUIDs, independent of any provider code.
@@ -17,7 +16,7 @@
 
 generator client {
   provider      = "prisma-client-js"
-  // Separate client output so the legacy @prisma/client is never overwritten.
+  // Dedicated output, imported as '.prisma/engine-client'.
   output        = "../../node_modules/.prisma/engine-client"
   binaryTargets = ["native", "debian-openssl-3.0.x"]
 }
