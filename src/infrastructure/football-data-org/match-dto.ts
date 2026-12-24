@@ -38,7 +38,9 @@ export const readMatches = (payload: unknown): readonly unknown[] | null =>
   isObj(payload) && Array.isArray(payload.matches) ? payload.matches : null;
 
 export const readMatchId = (raw: unknown): string | null =>
-  isObj(raw) && raw.id !== undefined ? String(raw.id) : null;
+  isObj(raw) && raw.id !== undefined && raw.id !== null
+    ? String(raw.id)
+    : null;
 
 /**
  * Reads one match without rejecting it: an absent or malformed optional part is null, and the
