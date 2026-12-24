@@ -1,5 +1,5 @@
 > **Statut** : cette API « SportsBot » (API-Football) est du code legacy gelé. Le moteur de pronostics pré-match V1.0
-> est spécifié dans [`docs/spec-v1.md`](docs/spec-v1.md). Outillage : Node 24 LTS (`.nvmrc`), npm (`package-lock.json`).
+> est spécifié dans [`docs/spec-v1.md`](docs/spec-v1.md). Outillage : Node 26 LTS (`.nvmrc`), npm (`package-lock.json`).
 
 # Moteur de pronostics pré-match V1.0
 
@@ -7,7 +7,7 @@ Moteur en ligne de commande, sans route HTTP. État par compétition et limites 
 
 ## Mise en route
 
-- Node 24 LTS (`.nvmrc`), npm, Docker.
+- Node 26 LTS (`.nvmrc`), npm, Docker.
 - Un fichier `.env` local, jamais commité, avec :
   - `ENGINE_DATABASE_URL` : base PostgreSQL du moteur, distincte de la base legacy `DATABASE_URL` ;
   - `FOOTBALL_DATA_ORG_API_KEY` : requis par `engine:sync-fixtures` uniquement.
@@ -53,6 +53,21 @@ Rien n'est automatisé : chaque commande se lance à la main.
 - `engine:predict-upcoming` refuse d'écrire si l'arbre Git contient un fichier modifié ou non suivi, ou si la dernière synchronisation football-data.org n'est pas à la fois `COMPLETED`, terminée depuis moins de 26 heures et complète pour la saison en cours.
 - Après une synchronisation partielle (`--competitions FL1`), relancer une synchronisation avec les options par défaut avant de prédire.
 
+## Exploitation quotidienne
+
+Rien n'est planifié : installer un CRON demande une décision explicite.
+
+`scripts/daily.sh` enchaîne sauvegarde, synchronisation, prédiction et rapport, et s'arrête au premier échec avec un code non nul. La sauvegarde n'a lieu que si `ENGINE_BACKUP_DIR` est défini : [`docs/engine-backup.md`](docs/engine-backup.md).
+
+Si un CRON est décidé :
+
+- utiliser un clone dédié, sans fichier non suivi, sur un commit fixe : toute modification bloque la publication ;
+- viser 04:30 UTC. Le premier verrou observé en 2026-2027 est à 10:10 UTC ;
+- vérifier le fuseau de la machine : `cron` suit en général l'heure locale. Une machine en veille ne rattrape pas l'exécution manquée ;
+- définir un `PATH` qui contient `node`, `npm` et `docker`, et garder la sortie dans un journal hors du dépôt.
+
+**Jamais en CRON :** `--unlock-test`, les migrations, `engine:resolve-identities`, `engine:news-*`, `prisma:*` et `scripts/update_daily.sh`.
+
 ## Actualités, en observation seule
 
 - Aucun effet sur les prédictions : `observationOnly: true`, `weight: 0`. Mode d'emploi et limites : [`docs/news-observation.md`](docs/news-observation.md).
@@ -71,7 +86,7 @@ Phase 3 ajoute **Compétitions/Saisons/Rounds**, **Calendrier/Fixtures**, **repo
 ## 🧱 Prérequis
 
 - Docker & Docker Compose
-- Node 24 LTS (`.nvmrc`, pour scripts locaux) — l’API tourne dans Docker
+- Node 26 LTS (`.nvmrc`, pour scripts locaux) — l’API tourne dans Docker
 - Token **API-FOOTBALL v3**  : `API_FOOTBALL_KEY`
 
 ---

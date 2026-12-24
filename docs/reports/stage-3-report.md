@@ -229,7 +229,13 @@ Limites du lot 4a :
 | UEL, UECL | Bloquées par le plan |
 | `PPL`, `DED` | Contexte uniquement, jamais prédites |
 
-L'issue #13 reste ouverte. La V1.0 à huit compétitions n'est pas close. `docs/spec-v1.md` n'a pas été modifiée et décrit toujours ce périmètre initial.
+L'issue #13 est fermée depuis le 24 décembre 2026, 15 h 08 UTC, juste après la fusion de la PR #24. Cette fermeture ne signifie pas que tout est livré. Restent hors livraison :
+
+- UEL et UECL, bloquées par le plan du fournisseur ;
+- actualités : collecte RSS et extraction par LLM ;
+- repos et congestion.
+
+La V1.0 à huit compétitions n'est donc pas complète. `docs/spec-v1.md` n'a pas été modifiée et décrit toujours ce périmètre initial.
 
 ## 12. Archives et reproduction
 
