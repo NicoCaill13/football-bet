@@ -10,13 +10,9 @@ import {
   StoredFinished,
 } from '../../domain/identity/match-evidence';
 import { seasonLabelFromStartYear } from '../../domain/history/season';
-import {
-  ArtifactId,
-  CompetitionId,
-  ProviderId,
-  TeamId,
-} from '../../domain/shared/ids';
+import { ArtifactId, ProviderId, TeamId } from '../../domain/shared/ids';
 import { CivilDate, Instant } from '../../domain/shared/instant';
+import { resolveCompetition } from '../matches/resolve-competition';
 import {
   findOrCreateMatch,
   recordMatchFacts,
@@ -224,15 +220,13 @@ export async function syncFixtures(deps: {
       const collectedAt = clock.now();
       batches.push(
         await store.inTransaction((uow) =>
-          applyBatch(
-            uow,
-            batch,
+          applyBatch(uow, batch, {
             target,
             providerId,
             collectionId,
             collectedAt,
-            minAgreeing,
-          ),
+            minAgreeingMatches: minAgreeing,
+          }),
         ),
       );
     }
@@ -245,45 +239,30 @@ export async function syncFixtures(deps: {
   return { collectionId, toolVersion: source.toolVersion, status, batches };
 }
 
+type Anomalies = {
+  readonly externalMatchId: string | null;
+  readonly code: string;
+  readonly detail: string;
+}[];
+
+interface BatchContext {
+  readonly target: SyncTarget;
+  readonly providerId: ProviderId;
+  readonly collectionId: CollectionId;
+  readonly collectedAt: Instant;
+  readonly minAgreeingMatches: number;
+}
+
 async function applyBatch(
   uow: HistoryUnitOfWork,
   batch: FixtureBatch,
-  target: SyncTarget,
-  providerId: ProviderId,
-  collectionId: CollectionId,
-  collectedAt: Instant,
-  minAgreeingMatches: number,
+  ctx: BatchContext,
 ): Promise<SyncBatchReport> {
+  if (batch.httpStatus !== 200 || batch.season === null)
+    return unusableBatch(batch, ctx.target);
+  const { target, providerId, collectionId, collectedAt } = ctx;
   const anomalies = [...batch.anomalies];
   const c = { ...NO_COUNTS };
-  const base = {
-    target,
-    requestPath: batch.requestPath,
-    httpStatus: batch.httpStatus,
-    observations: batch.observations.length,
-  };
-  if (batch.httpStatus !== 200 || batch.season === null) {
-    const failure = unusableBatchFailure(batch);
-    return {
-      ...base,
-      failure,
-      sha256: batch.httpStatus === 200 ? batch.sha256 : null,
-      artifactIsNew: false,
-      competitionCode: null,
-      season: null,
-      ...c,
-      anomalies: anomalies.some((a) => a.code === failure)
-        ? anomalies
-        : [
-            ...anomalies,
-            {
-              externalMatchId: null,
-              code: failure,
-              detail: String(batch.httpStatus),
-            },
-          ],
-    };
-  }
   const { artifactId, isNew } = await uow.recordArtifact({
     providerId,
     collectionId,
@@ -298,7 +277,7 @@ async function applyBatch(
     competitionCode: string | null,
     failure: SyncFailure | null,
   ): SyncBatchReport => ({
-    ...base,
+    ...batchFacts(batch, target),
     failure,
     sha256: batch.sha256,
     artifactIsNew: isNew,
@@ -308,37 +287,19 @@ async function applyBatch(
     anomalies,
   });
 
-  const competition = resolveIdentity(
-    {
-      providerId,
-      entityType: 'COMPETITION',
-      externalId: target.providerCompetitionCode,
-      observedName: target.providerCompetitionCode,
-      scope: { provider: FOOTBALL_DATA_ORG },
-      at: collectedAt,
-    },
-    await uow.findMappings(
-      providerId,
-      'COMPETITION',
-      target.providerCompetitionCode,
-    ),
-    [],
-  );
-  if (competition.status !== 'RESOLVED') {
-    await uow.enqueueResolution(competition.entry, artifactId);
-    return report(null, 'COMPETITION_UNRESOLVED');
-  }
-  const competitionId = competition.internalId as CompetitionId;
-  const competitionCode = await uow.competitionCode(competitionId);
+  const competition = await resolveCompetition(uow, {
+    provider: { id: providerId, code: FOOTBALL_DATA_ORG },
+    externalId: target.providerCompetitionCode,
+    at: collectedAt,
+    artifactId,
+  });
+  if (!competition) return report(null, 'COMPETITION_UNRESOLVED');
   const seasonId = await uow.ensureSeason({
-    competitionId,
+    competitionId: competition.id,
     label: season,
     startsOn: toCivil(batch.season.startDate),
     endsOn: toCivil(batch.season.endDate),
   });
-
-  const format = findSeasonFormat(competitionCode, season);
-
   // Stored state per stage (regular season for leagues; provider stages for cups).
   const stages = [...new Set(batch.observations.map((o) => o.stageCode))];
   const stateByStage = new Map<string, Map<string, StoredMatchState>>();
@@ -348,8 +309,110 @@ async function applyBatch(
       new Map(await uow.loadSeasonState(seasonId, stage)),
     );
   }
+  const teams = await resolveTeams(uow, batch, {
+    providerId,
+    artifactId,
+    scope: { competition: competition.code, season },
+    stored: storedFinished(stateByStage),
+    minAgreeingMatches: ctx.minAgreeingMatches,
+  });
+  c.queuedTeams = teams.queued;
+  c.teamCandidatesProposed = teams.candidatesProposed;
+  for (const teamId of new Set(teams.resolved.values())) {
+    await uow.ensureAffiliation(teamId, seasonId);
+  }
 
-  // Teams: exact provider id mappings only; unresolved teams are queued with candidates.
+  const format = findSeasonFormat(competition.code, season);
+  for (const o of batch.observations) {
+    const stage = format?.stages[o.stageCode];
+    if (format && !stage) {
+      // A declared season never guesses the format of an undeclared stage.
+      anomalies.push({
+        externalMatchId: o.externalMatchId,
+        code: 'STAGE_NOT_IN_FORMAT',
+        detail: o.stageCode,
+      });
+      continue;
+    }
+    const home = teams.resolved.get(o.homeTeam.externalId);
+    const away = teams.resolved.get(o.awayTeam.externalId);
+    if (!home || !away) {
+      c.skippedUnresolvedTeams += 1;
+      continue;
+    }
+    await applyObservation(uow, o, {
+      providerId,
+      seasonId,
+      home,
+      away,
+      state: stateByStage.get(o.stageCode)!,
+      artifactId,
+      collectedAt,
+      isNeutralVenue: stage?.isNeutralVenue ?? false,
+      availability: format?.availability ?? 'OBSERVED',
+      counters: c,
+      anomalies,
+    });
+  }
+  return report(
+    competition.code,
+    // One unknown stage is enough: the calendar of a declared season is then unreliable.
+    anomalies.some((a) => a.code === 'STAGE_NOT_IN_FORMAT')
+      ? 'STAGE_NOT_IN_FORMAT'
+      : null,
+  );
+}
+
+const batchFacts = (batch: FixtureBatch, target: SyncTarget) => ({
+  target,
+  requestPath: batch.requestPath,
+  httpStatus: batch.httpStatus,
+  observations: batch.observations.length,
+});
+
+/** Report of a response without a usable season: nothing is written. */
+function unusableBatch(
+  batch: FixtureBatch,
+  target: SyncTarget,
+): SyncBatchReport {
+  const failure = unusableBatchFailure(batch);
+  const anomalies: Anomalies = [...batch.anomalies];
+  if (!anomalies.some((a) => a.code === failure))
+    anomalies.push({
+      externalMatchId: null,
+      code: failure,
+      detail: String(batch.httpStatus),
+    });
+  return {
+    ...batchFacts(batch, target),
+    failure,
+    sha256: batch.httpStatus === 200 ? batch.sha256 : null,
+    artifactIsNew: false,
+    competitionCode: null,
+    season: null,
+    ...NO_COUNTS,
+    anomalies,
+  };
+}
+
+/** Teams by exact provider id mappings only; unresolved teams are queued with candidates. */
+async function resolveTeams(
+  uow: HistoryUnitOfWork,
+  batch: FixtureBatch,
+  ctx: {
+    readonly providerId: ProviderId;
+    readonly artifactId: ArtifactId;
+    readonly scope: Readonly<Record<string, string>>;
+    readonly stored: readonly StoredFinished[];
+    readonly minAgreeingMatches: number;
+  },
+): Promise<{
+  readonly resolved: ReadonlyMap<string, TeamId>;
+  readonly queued: number;
+  readonly candidatesProposed: number;
+}> {
+  let queued = 0;
+  let candidatesProposed = 0;
   const teams = new Map<string, { name: string; firstAt: Instant }>();
   for (const o of batch.observations) {
     for (const t of [o.homeTeam, o.awayTeam]) {
@@ -377,8 +440,8 @@ async function applyBatch(
             ]
           : [],
       ),
-      storedFinished(stateByStage),
-      minAgreeingMatches,
+      ctx.stored,
+      ctx.minAgreeingMatches,
     ).map((cand) => [cand.externalId, cand.teamId]),
   );
   const resolved = new Map<string, TeamId>();
@@ -387,14 +450,14 @@ async function applyBatch(
   )) {
     const r = resolveIdentity(
       {
-        providerId,
+        providerId: ctx.providerId,
         entityType: 'TEAM',
         externalId,
         observedName: t.name,
-        scope: { competition: competitionCode, season },
+        scope: ctx.scope,
         at: t.firstAt,
       },
-      await uow.findMappings(providerId, 'TEAM', externalId),
+      await uow.findMappings(ctx.providerId, 'TEAM', externalId),
       await uow.findAliasesByNormalizedName('TEAM', normalizeName(t.name)),
     );
     if (r.status === 'RESOLVED') {
@@ -408,52 +471,11 @@ async function applyBatch(
         ...(proposed ? [proposed as TeamId] : []),
       ]),
     ].sort();
-    if (proposed) c.teamCandidatesProposed += 1;
-    await uow.enqueueResolution({ ...r.entry, candidates }, artifactId);
-    c.queuedTeams += 1;
+    if (proposed) candidatesProposed += 1;
+    await uow.enqueueResolution({ ...r.entry, candidates }, ctx.artifactId);
+    queued += 1;
   }
-  for (const teamId of new Set(resolved.values())) {
-    await uow.ensureAffiliation(teamId, seasonId);
-  }
-
-  for (const o of batch.observations) {
-    const stage = format?.stages[o.stageCode];
-    if (format && !stage) {
-      // A declared season never guesses the format of an undeclared stage.
-      anomalies.push({
-        externalMatchId: o.externalMatchId,
-        code: 'STAGE_NOT_IN_FORMAT',
-        detail: o.stageCode,
-      });
-      continue;
-    }
-    const home = resolved.get(o.homeTeam.externalId);
-    const away = resolved.get(o.awayTeam.externalId);
-    if (!home || !away) {
-      c.skippedUnresolvedTeams += 1;
-      continue;
-    }
-    await applyObservation(uow, o, {
-      providerId,
-      seasonId,
-      home,
-      away,
-      state: stateByStage.get(o.stageCode)!,
-      artifactId,
-      collectedAt,
-      isNeutralVenue: stage?.isNeutralVenue ?? false,
-      availability: format?.availability ?? 'OBSERVED',
-      counters: c,
-      anomalies,
-    });
-  }
-  return report(
-    competitionCode,
-    // One unknown stage is enough: the calendar of a declared season is then unreliable.
-    anomalies.some((a) => a.code === 'STAGE_NOT_IN_FORMAT')
-      ? 'STAGE_NOT_IN_FORMAT'
-      : null,
-  );
+  return { resolved, queued, candidatesProposed };
 }
 
 function storedFinished(
