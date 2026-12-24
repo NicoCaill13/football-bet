@@ -4,6 +4,7 @@ import {
 } from '../../domain/fixtures/fixture-observation';
 import { parseInstant } from '../../domain/shared/instant';
 import { ScheduleStatus } from '../../domain/temporal/lock';
+import { MatchDto, readMatch, readMatches, readMatchId } from './match-dto';
 
 /**
  * football-data.org v4 /competitions/{code}/matches payload -> fixture observations.
@@ -30,130 +31,113 @@ export interface MappedMatches {
   readonly anomalies: readonly FixtureAnomaly[];
 }
 
-type Json = Record<string, unknown>;
-const isObj = (v: unknown): v is Json =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-const isGoal = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isInteger(v) && v >= 0;
-
-function scorePair(v: unknown): { home: number; away: number } | null {
-  if (!isObj(v) || !isGoal(v.home) || !isGoal(v.away)) return null;
-  return { home: v.home, away: v.away };
-}
+/** Provider statuses kept by the engine. Every other status is an anomaly. */
+const SCHEDULE_STATUSES: ReadonlyMap<string, ScheduleStatus> = new Map([
+  ['SCHEDULED', 'SCHEDULED'],
+  ['TIMED', 'SCHEDULED'],
+  ['FINISHED', 'SCHEDULED'],
+  ['AWARDED', 'SCHEDULED'],
+  ['POSTPONED', 'POSTPONED'],
+  ['SUSPENDED', 'SUSPENDED'],
+  ['CANCELLED', 'CANCELLED'],
+]);
 
 export function mapMatchesPayload(
   payload: unknown,
   regularSeasonStage: string,
 ): MappedMatches {
-  const anomalies: FixtureAnomaly[] = [];
-  const observations: FixtureObservation[] = [];
-  if (!isObj(payload) || !Array.isArray(payload.matches)) {
+  const matches = readMatches(payload);
+  if (!matches) {
     return {
       season: null,
-      observations,
+      observations: [],
       anomalies: [
         { externalMatchId: null, code: 'INVALID_PAYLOAD', detail: '' },
       ],
     };
   }
+  const anomalies: FixtureAnomaly[] = [];
+  const observations: FixtureObservation[] = [];
   let season: MappedMatches['season'] = null;
-  for (const raw of payload.matches) {
-    const id = isObj(raw) && raw.id !== undefined ? String(raw.id) : null;
+  for (const raw of matches) {
+    const id = readMatchId(raw);
     const fail = (code: string, detail = '') =>
       anomalies.push({ externalMatchId: id, code, detail });
-    if (!isObj(raw) || id === null) {
+    if (id === null) {
       fail('INVALID_MATCH');
       continue;
     }
-    const status = String(raw.status);
-    if (LIVE_STATUSES.has(status)) {
+    const match = readMatch(raw);
+    if (LIVE_STATUSES.has(match.status)) {
       // Never stored: the engine has no live data path.
-      fail('LIVE_STATUS_DROPPED', status);
+      fail('LIVE_STATUS_DROPPED', match.status);
       continue;
     }
-    const s = raw.season;
-    if (
-      season === null &&
-      isObj(s) &&
-      typeof s.startDate === 'string' &&
-      typeof s.endDate === 'string'
-    ) {
-      season = {
-        startYear: Number(s.startDate.slice(0, 4)),
-        startDate: s.startDate,
-        endDate: s.endDate,
-      };
-    }
-    const home = raw.homeTeam;
-    const away = raw.awayTeam;
-    if (
-      !isObj(home) ||
-      !isObj(away) ||
-      home.id === null ||
-      home.id === undefined ||
-      away.id === null ||
-      away.id === undefined ||
-      typeof home.name !== 'string' ||
-      typeof away.name !== 'string'
-    ) {
-      // Knockout slots without known teams yet.
-      fail('TEAMS_NOT_DETERMINED');
-      continue;
-    }
-    const kickoff =
-      typeof raw.utcDate === 'string' ? parseInstant(raw.utcDate) : null;
-    if (!kickoff || !kickoff.ok) {
-      fail('INVALID_KICKOFF', String(raw.utcDate));
-      continue;
-    }
-    let scheduleStatus: ScheduleStatus;
-    let result: FixtureObservation['result'] = null;
-    if (['SCHEDULED', 'TIMED', 'FINISHED', 'AWARDED'].includes(status)) {
-      scheduleStatus = 'SCHEDULED';
-    } else if (status === 'POSTPONED') {
-      scheduleStatus = 'POSTPONED';
-    } else if (status === 'SUSPENDED') {
-      scheduleStatus = 'SUSPENDED';
-    } else if (status === 'CANCELLED') {
-      scheduleStatus = 'CANCELLED';
-    } else {
-      fail('UNKNOWN_STATUS', status);
-      continue;
-    }
-    if (status === 'FINISHED' || status === 'AWARDED') {
-      const score = isObj(raw.score) ? raw.score : {};
-      const duration = String(score.duration ?? 'REGULAR');
-      const regulation =
-        duration === 'REGULAR'
-          ? scorePair(score.fullTime)
-          : scorePair(score.regularTime);
-      if (regulation === null) {
-        fail('NO_REGULATION_SCORE', duration);
-      } else {
-        result = {
-          kind:
-            status === 'AWARDED' ? 'ADMINISTRATIVE_AWARD' : 'REGULATION_FINAL',
-          homeGoals: regulation.home,
-          awayGoals: regulation.away,
-          wentBeyondRegulation: duration !== 'REGULAR',
-        };
-      }
-    }
-    const stage = String(raw.stage ?? '');
-    observations.push({
-      externalMatchId: id,
-      stageCode: stage === PROVIDER_REGULAR_SEASON ? regularSeasonStage : stage,
-      homeTeam: { externalId: String(home.id), name: home.name },
-      awayTeam: { externalId: String(away.id), name: away.name },
-      kickoff: {
-        scheduledKickoffAt: kickoff.value,
-        kickoffPrecision: 'EXACT_TIME',
-      },
-      status: scheduleStatus,
-      // TIMED = kickoff time confirmed; SCHEDULED = provisional slot, never publishable.
-      isConfirmed: status !== 'SCHEDULED',
-      result,
-    });
+    season ??= match.season && {
+      startYear: Number(match.season.startDate.slice(0, 4)),
+      ...match.season,
+    };
+    const observation = toObservation(id, match, regularSeasonStage, fail);
+    if (observation) observations.push(observation);
   }
   return { season, observations, anomalies };
+}
+
+/** Observation of one match, or null once the reason has been reported. */
+function toObservation(
+  externalMatchId: string,
+  match: MatchDto,
+  regularSeasonStage: string,
+  fail: (code: string, detail?: string) => void,
+): FixtureObservation | null {
+  const { status, stage, homeTeam, awayTeam } = match;
+  if (!homeTeam || !awayTeam) {
+    // Knockout slots without known teams yet.
+    fail('TEAMS_NOT_DETERMINED');
+    return null;
+  }
+  const kickoff = parseInstant(match.utcDate);
+  if (!kickoff.ok) {
+    fail('INVALID_KICKOFF', match.utcDate);
+    return null;
+  }
+  const scheduleStatus = SCHEDULE_STATUSES.get(status);
+  if (!scheduleStatus) {
+    fail('UNKNOWN_STATUS', status);
+    return null;
+  }
+  const finished = status === 'FINISHED' || status === 'AWARDED';
+  const result = finished ? regulationResult(match) : null;
+  if (finished && !result) fail('NO_REGULATION_SCORE', match.score.duration);
+  return {
+    externalMatchId,
+    stageCode: stage === PROVIDER_REGULAR_SEASON ? regularSeasonStage : stage,
+    homeTeam: { externalId: homeTeam.id, name: homeTeam.name },
+    awayTeam: { externalId: awayTeam.id, name: awayTeam.name },
+    kickoff: {
+      scheduledKickoffAt: kickoff.value,
+      kickoffPrecision: 'EXACT_TIME',
+    },
+    status: scheduleStatus,
+    // TIMED = kickoff time confirmed; SCHEDULED = provisional slot, never publishable.
+    isConfirmed: status !== 'SCHEDULED',
+    result,
+  };
+}
+
+/** 90-minute score only, see the file header. */
+function regulationResult({
+  status,
+  score,
+}: MatchDto): FixtureObservation['result'] {
+  const wentBeyondRegulation = score.duration !== 'REGULAR';
+  const regulation = wentBeyondRegulation ? score.regularTime : score.fullTime;
+  return (
+    regulation && {
+      kind: status === 'AWARDED' ? 'ADMINISTRATIVE_AWARD' : 'REGULATION_FINAL',
+      homeGoals: regulation.home,
+      awayGoals: regulation.away,
+      wentBeyondRegulation,
+    }
+  );
 }
