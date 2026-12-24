@@ -11,7 +11,7 @@ import {
   runBootstrapDraw,
   summarizeBootstrap,
 } from '../../application/bootstrap/run-bootstrap';
-import { DEFAULT_COMPARISON_CONFIG } from '../../application/comparison/compare-models';
+import { DEFAULT_COMPARISON_CONFIG } from '../../application/comparison/comparison-config';
 import { datasetFingerprint } from '../../application/manifests/manifest-builder';
 import { LeagueDataset } from '../../application/ports/backtest-store';
 import { canonicalJson } from '../../domain/shared/canonical-json';

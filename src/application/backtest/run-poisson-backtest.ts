@@ -2,7 +2,6 @@ import {
   assertForecastable,
   FORECAST_LEAGUES,
 } from '../../domain/competition/competition-catalog';
-import { buildScopeKey } from '../../domain/identity/identity-resolution';
 import {
   buildLeagueTimeline,
   LeagueTimeline,
@@ -30,6 +29,10 @@ import { buildManifest } from '../manifests/manifest-builder';
 import { CHAMPION_GOAL_MODEL, POISSON_MODEL_VERSION } from '../models/champion';
 import { evaluatedMatch } from '../forecast/evaluated-rows';
 import { createPoissonForecaster } from '../forecast/poisson-forecaster';
+import {
+  horizonLabel,
+  predictionRecorder,
+} from '../forecast/prediction-records';
 import { tally } from '../../domain/shared/tally';
 
 export interface PoissonBacktestConfig {
@@ -92,10 +95,6 @@ export interface PoissonBacktestReport {
   readonly clv: null;
 }
 
-function horizonLabel(minutes: number): string {
-  return minutes % 60 === 0 ? `H-${minutes / 60}h` : `H-${minutes}min`;
-}
-
 function runLeagueHorizon(
   timeline: LeagueTimeline,
   dataset: LeagueDataset,
@@ -109,6 +108,7 @@ function runLeagueHorizon(
   const bt: { logLoss: number; brier: number }[] = [];
   const predictions: PredictionRecord[] = [];
   let estimatedInputs = 0;
+  const record = predictionRecorder(horizonLabel(horizon), perimeter);
   const forecaster = createPoissonForecaster(timeline, config);
   const targets = [...dataset.records].sort(
     (a, b) =>
@@ -140,18 +140,7 @@ function runLeagueHorizon(
     if (target.schedule.availabilityQuality === 'ESTIMATED') {
       estimatedInputs += 1;
     }
-    predictions.push({
-      matchId: match.matchId,
-      scheduleVersionId: match.scheduleVersionId,
-      scopeKey: buildScopeKey({
-        competition: dataset.competitionCode,
-        horizon: horizonLabel(horizon),
-        perimeter,
-      }),
-      decisionAt: match.decisionAt,
-      lockAt: match.lockAt,
-      probabilities,
-    });
+    predictions.push(record(match, dataset.competitionCode, probabilities));
   }
   const fits = forecaster.fits();
   const fitFailures: Partial<Record<FitError, number>> = {};
