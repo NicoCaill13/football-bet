@@ -13,7 +13,7 @@ import { ScheduleStatus } from '../../domain/temporal/lock';
  * penalties, and regularTime holds the 90-minute score. A finished non-regular match without
  * regularTime yields no result (anomaly), never fullTime.
  */
-export const FOOTBALL_DATA_ORG_MAPPER_VERSION = 'fdorg-match-mapper-v1';
+export const FOOTBALL_DATA_ORG_MAPPER_VERSION = 'fdorg-match-mapper-v2';
 
 const LIVE_STATUSES = new Set(['LIVE', 'IN_PLAY', 'PAUSED']);
 
@@ -135,6 +135,7 @@ export function mapMatchesPayload(
             status === 'AWARDED' ? 'ADMINISTRATIVE_AWARD' : 'REGULATION_FINAL',
           homeGoals: regulation.home,
           awayGoals: regulation.away,
+          wentBeyondRegulation: duration !== 'REGULAR',
         };
       }
     }

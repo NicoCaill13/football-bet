@@ -1,0 +1,39 @@
+import { findSeasonFormat, SEASON_FORMATS } from './season-format';
+
+describe('season formats', () => {
+  it('keeps the historical group format apart from the league-phase format', () => {
+    const groups = findSeasonFormat('UCL', '2023-2024');
+    const league = findSeasonFormat('UCL', '2024-2025');
+    expect(groups?.stages.GROUP_STAGE.kind).toBe('ROUND_ROBIN');
+    expect(groups?.stages.LEAGUE_STAGE).toBeUndefined();
+    expect(groups?.stages.PLAYOFFS).toBeUndefined();
+    expect(league?.stages.LEAGUE_STAGE.kind).toBe('ROUND_ROBIN');
+    expect(league?.stages.PLAYOFFS.kind).toBe('TWO_LEGGED');
+    expect(league?.stages.GROUP_STAGE).toBeUndefined();
+  });
+
+  it('declares finals, and only finals, as neutral', () => {
+    for (const f of SEASON_FORMATS) {
+      const neutral = Object.entries(f.stages)
+        .filter(([, s]) => s.isNeutralVenue)
+        .map(([code]) => code);
+      expect(neutral).toEqual(['FINAL']);
+    }
+  });
+
+  it('reconstructs availability for 2023 to 2025 only, never for 2026-2027', () => {
+    expect(
+      SEASON_FORMATS.filter((f) => f.availability === 'RECONSTRUCTED').map(
+        (f) => f.seasonLabel,
+      ),
+    ).toEqual(['2023-2024', '2024-2025', '2025-2026']);
+    expect(findSeasonFormat('UCL', '2026-2027')?.availability).toBe('OBSERVED');
+  });
+
+  it('knows no format for leagues, blocked cups or undeclared seasons', () => {
+    expect(findSeasonFormat('PL', '2024-2025')).toBeNull();
+    expect(findSeasonFormat('UEL', '2024-2025')).toBeNull();
+    expect(findSeasonFormat('UECL', '2024-2025')).toBeNull();
+    expect(findSeasonFormat('UCL', '2027-2028')).toBeNull();
+  });
+});

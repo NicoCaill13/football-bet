@@ -46,6 +46,12 @@ describe('football-data.org allowlist (no live endpoint)', () => {
     'https://api.football-data.org/v4/competitions/FL1/matches?season=2026',
     'https://api.football-data.org/v4/competitions/FL1/matches?status=TIMED&dateFrom=2026-12-22',
     'https://api.football-data.org/v4/competitions/EL/matches?season=2026&status=TIMED',
+    // Provider code UCL is the Conference League, never the Champions League (CL).
+    'https://api.football-data.org/v4/competitions/UCL/matches?season=2026&status=TIMED',
+    'https://api.football-data.org/v4/competitions/UCL',
+    'https://api.football-data.org/v4/competitions/EL',
+    'https://api.football-data.org/v4/competitions/PPL/matches?season=2025&status=FINISHED',
+    'https://api.football-data.org/v4/competitions/DED/matches?season=2025&status=FINISHED',
     'https://api.football-data.org/v4/competitions/FL1/teams',
     'https://api.football-data.org/v4/teams/524/matches?status=TIMED',
     'https://evil.example.org/v4/competitions/FL1/matches?season=2026&status=TIMED',

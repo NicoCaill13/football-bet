@@ -87,12 +87,14 @@ describe('football-data.org match mapping', () => {
       kind: 'REGULATION_FINAL',
       homeGoals: 0,
       awayGoals: 1,
+      wentBeyondRegulation: true,
     });
     expect(r.observations[0].stageCode).toBe('LAST_16');
     expect(r.observations[1].result).toEqual({
       kind: 'REGULATION_FINAL',
       homeGoals: 2,
       awayGoals: 2,
+      wentBeyondRegulation: false,
     });
     expect(r.observations[1].stageCode).toBe('REGULAR_SEASON');
   });

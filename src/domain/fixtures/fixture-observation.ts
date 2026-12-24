@@ -21,6 +21,8 @@ export interface FixtureObservation {
     readonly kind: ResultKind;
     readonly homeGoals: number | null;
     readonly awayGoals: number | null;
+    /** True after extra time or penalties; the goals above stay the 90-minute score. */
+    readonly wentBeyondRegulation: boolean;
   } | null;
 }
 
