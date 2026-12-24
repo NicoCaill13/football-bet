@@ -16,6 +16,7 @@ import {
   decidePublication,
   PublicationPolicy,
 } from '../../domain/temporal/publication';
+import { databaseNow } from './database-now';
 
 interface LatestScheduleRow {
   id: string;
@@ -122,12 +123,6 @@ export class PrismaPublicationStore implements PublicationStore {
       throw e;
     }
   }
-}
-
-async function databaseNow(prisma: PrismaClient): Promise<Instant> {
-  const [{ now }] = await prisma.$queryRaw<{ now: Date }[]>`
-    SELECT clock_timestamp() AS "now"`;
-  return instantFromEpochMs(now.getTime());
 }
 
 /** Read side of publications: every read carries the database clock for the lock recheck. */
