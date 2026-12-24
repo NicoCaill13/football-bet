@@ -6,7 +6,6 @@ import {
   sortEloEvents,
 } from '../../domain/model/elo';
 import {
-  decisionFor,
   effectiveInstant,
   LeagueMatchRecord,
   LeagueTimeline,
@@ -19,18 +18,11 @@ import {
 
 /** Skipped decisions by horizon (minutes) and reason. */
 export type EloSkips = Map<number, Record<string, number>>;
-import { Instant } from '../../domain/shared/instant';
+import { tally } from '../../domain/shared/tally';
+import { evaluatedMatch, EvaluatedMatch } from '../forecast/evaluated-rows';
 import { MatchResultProbabilities } from '../ports/backtest-store';
 
-export interface EloRow {
-  readonly matchId: string;
-  readonly seasonLabel: string;
-  readonly kickoffAt: Instant;
-  readonly decisionAt: Instant;
-  readonly lockAt: Instant;
-  readonly scheduleVersionId: string;
-  readonly homeGoals: number;
-  readonly awayGoals: number;
+export interface EloRow extends EvaluatedMatch {
   readonly probabilities: MatchResultProbabilities;
 }
 
@@ -100,22 +92,22 @@ export function runElo(input: {
           input.seasons.has(r.seasonLabel) && (input.isTarget?.(r) ?? true),
       )
       .flatMap((r) => {
-        const d = decisionFor(r, horizon, mode);
+        const d = evaluatedMatch(r, horizon, mode);
         if (!d.ok) {
-          skip[d.reason] = (skip[d.reason] ?? 0) + 1;
+          tally(skip, d.reason);
           return [];
         }
-        return [{ r, d }];
+        return [{ r, match: d.match }];
       })
       .sort(
         (x, y) =>
-          x.d.decisionAt - y.d.decisionAt ||
+          x.match.decisionAt - y.match.decisionAt ||
           (x.r.matchId < y.r.matchId ? -1 : 1),
       );
     const runner = new EloRunner(input.config, sorted);
     const out: EloRow[] = [];
-    for (const { r, d } of decided) {
-      runner.advanceTo(d.decisionAt);
+    for (const { r, match } of decided) {
+      runner.advanceTo(match.decisionAt);
       const n = runner.appliedCount;
       let calibration = calibrations.get(n);
       if (calibration === undefined) {
@@ -128,23 +120,15 @@ export function runElo(input: {
           : { model: null, error: fit.error };
         calibrations.set(n, calibration);
       }
-      if (!calibration.model || !r.result) {
-        const reason = `ELO_CALIBRATION_${calibration.error ?? 'NO_RESULT'}`;
-        skip[reason] = (skip[reason] ?? 0) + 1;
+      if (!calibration.model) {
+        tally(skip, `ELO_CALIBRATION_${calibration.error}`);
         continue;
       }
       const diff =
         runner.ratingFor(r.homeTeamId, r.seasonLabel) -
         runner.ratingFor(r.awayTeamId, r.seasonLabel);
       out.push({
-        matchId: r.matchId,
-        seasonLabel: r.seasonLabel,
-        kickoffAt: r.schedule.scheduledKickoffAt,
-        decisionAt: d.decisionAt,
-        lockAt: d.lockAt,
-        scheduleVersionId: r.schedule.versionId,
-        homeGoals: r.result.homeGoals,
-        awayGoals: r.result.awayGoals,
+        ...match,
         probabilities: predictOrderedLogit(calibration.model, diff),
       });
     }

@@ -4,7 +4,6 @@ import {
   RhoStatus,
 } from '../../domain/model/dixon-coles';
 import {
-  decisionFor,
   informationAt,
   LeagueMatchRecord,
   LeagueTimeline,
@@ -21,7 +20,8 @@ import {
   MarketProbabilities,
   poissonScoreMatrix,
 } from '../../domain/model/score-matrix';
-import { Instant } from '../../domain/shared/instant';
+import { tally } from '../../domain/shared/tally';
+import { EvaluatedMatch, evaluateSeasons } from '../forecast/evaluated-rows';
 
 export interface GoalModelConfig {
   readonly halfLifeDays: number;
@@ -42,15 +42,7 @@ export interface RhoTrace {
   readonly atBound: boolean;
 }
 
-export interface GoalRow {
-  readonly matchId: string;
-  readonly seasonLabel: string;
-  readonly kickoffAt: Instant;
-  readonly decisionAt: Instant;
-  readonly lockAt: Instant;
-  readonly scheduleVersionId: string;
-  readonly homeGoals: number;
-  readonly awayGoals: number;
+export interface GoalRow extends EvaluatedMatch {
   /** min over the two teams of the effective number of weighted matches. */
   readonly minEffectiveMatches: number;
   readonly poisson: MarketProbabilities;
@@ -105,25 +97,14 @@ export function runGoalModels(input: {
   const rhoFailures: Record<string, number> = {};
   const skipped: Record<string, number> = {};
   const estimated: number[] = [];
-  const rows = new Map<number, GoalRow[]>();
-  const targets = input.records
-    .filter((r) => input.seasons.has(r.seasonLabel))
-    .sort((a, b) => (a.matchId < b.matchId ? -1 : 1));
-
-  for (const horizon of input.horizonsMinutes) {
-    const out: GoalRow[] = [];
-    for (const target of targets) {
-      const decision = decisionFor(target, horizon, timeline.mode);
-      if (!decision.ok) {
-        skipped[decision.reason] = (skipped[decision.reason] ?? 0) + 1;
-        continue;
-      }
-      const info = informationAt(
-        timeline,
-        target,
-        decision.decisionAt,
-        fitConfig,
-      );
+  const rows = evaluateSeasons({
+    records: input.records,
+    seasons: input.seasons,
+    horizonsMinutes: input.horizonsMinutes,
+    mode: timeline.mode,
+    onSkip: (reason) => tally(skipped, reason),
+    forecast: (target, decisionAt) => {
+      const info = informationAt(timeline, target, decisionAt, fitConfig);
       let entry = cache.get(info.key);
       if (!entry) {
         entry = fitEntry(
@@ -133,31 +114,21 @@ export function runGoalModels(input: {
         );
         cache.set(info.key, entry);
         if (entry.fitError) {
-          fitFailures[entry.fitError] = (fitFailures[entry.fitError] ?? 0) + 1;
+          tally(fitFailures, entry.fitError);
         } else if (entry.rho) {
-          rhoStatus[entry.rho.status] = (rhoStatus[entry.rho.status] ?? 0) + 1;
+          tally(rhoStatus, entry.rho.status);
           estimated.push(entry.rho.rho);
         } else {
-          rhoFailures.NOT_CONVERGED = (rhoFailures.NOT_CONVERGED ?? 0) + 1;
+          tally(rhoFailures, 'NOT_CONVERGED');
         }
       }
-      if (!entry.fit) {
-        skipped.FIT_FAILED = (skipped.FIT_FAILED ?? 0) + 1;
-        continue;
-      }
+      if (!entry.fit) return 'FIT_FAILED';
       const h = entry.teamIndex.get(target.homeTeamId);
       const a = entry.teamIndex.get(target.awayTeamId);
-      const result = target.result;
-      if (h === undefined || a === undefined || !result) {
-        skipped.TEAM_NOT_IN_FIT = (skipped.TEAM_NOT_IN_FIT ?? 0) + 1;
-        continue;
-      }
+      if (h === undefined || a === undefined) return 'TEAM_NOT_IN_FIT';
       const rates = expectedGoals(entry.fit, h, a);
       const matrix = poissonScoreMatrix(rates.home, rates.away);
-      if (!matrix.ok) {
-        skipped[matrix.error] = (skipped[matrix.error] ?? 0) + 1;
-        continue;
-      }
+      if (!matrix.ok) return matrix.error;
       let dixonColes: MarketProbabilities | null = null;
       let rho: RhoTrace | null = null;
       if (entry.rho) {
@@ -179,23 +150,14 @@ export function runGoalModels(input: {
         }
       }
       const neff = entry.fit.diagnostics.effectiveMatches;
-      out.push({
-        matchId: target.matchId,
-        seasonLabel: target.seasonLabel,
-        kickoffAt: target.schedule.scheduledKickoffAt,
-        decisionAt: decision.decisionAt,
-        lockAt: decision.lockAt,
-        scheduleVersionId: target.schedule.versionId,
-        homeGoals: result.homeGoals,
-        awayGoals: result.awayGoals,
+      return {
         minEffectiveMatches: Math.min(neff[h], neff[a]),
         poisson: extractMarkets(matrix.value),
         dixonColes,
         rho,
-      });
-    }
-    rows.set(horizon, out);
-  }
+      };
+    },
+  });
   return {
     rows,
     diagnostics: {
