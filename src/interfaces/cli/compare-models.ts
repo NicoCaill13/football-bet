@@ -17,6 +17,7 @@ import {
   cleanEngineVersion,
   gitEngineVersion,
 } from '../../infrastructure/version/git-engine-version';
+import { requireDatabaseUrl } from './require-database-url';
 
 const PERSISTABLE: readonly PredictionModel[] = [
   'POISSON',
@@ -161,6 +162,7 @@ async function main(): Promise<void> {
       'allow-dirty': { type: 'boolean', default: false },
     },
   });
+  requireDatabaseUrl();
   const persist = !values['no-persist'];
   const persistModels = parsePersistModels(values['persist-models']);
   // Persisted manifests are immutable: they must point to a commit that reproduces them.

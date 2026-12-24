@@ -20,6 +20,7 @@ import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import { PrismaBacktestDataSource } from '../../infrastructure/persistence/prisma-backtest-store';
 import { cleanEngineVersion } from '../../infrastructure/version/git-engine-version';
 import { resourceReport } from './resource-report';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: bootstrap --comparison <compare-report.json> [--draws 300] [--workers N] [--report <file.json>] [--allow-dirty]
 Temporal bootstrap by UTC weeks (seed 42, quantile 0.1, >= 285 successes out of 300) of the
@@ -45,6 +46,7 @@ async function main(): Promise<void> {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
+  requireDatabaseUrl();
   const allowDirty = values['allow-dirty'] ?? false;
   const engineVersion = cleanEngineVersion(allowDirty);
   const config = DEFAULT_COMPARISON_CONFIG;
@@ -76,8 +78,6 @@ async function main(): Promise<void> {
     testSeasons: config.testSeasons,
     minimumEffectiveSampleSize: config.minimumEffectiveSampleSize,
   });
-  if (!process.env.ENGINE_DATABASE_URL)
-    throw new Error('ENGINE_DATABASE_URL is required.');
   const prisma = new PrismaClient();
   const datasets: LeagueDataset[] = [];
   try {
