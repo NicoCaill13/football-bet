@@ -74,9 +74,9 @@ Phase 3 ajoute **Compétitions/Saisons/Rounds**, **Calendrier/Fixtures**, **repo
 
 Créez `.env` à partir de `.env.example`, puis ajoutez :
 ```ini
-# --- API-FOOTBALL / RapidAPI ---
-AF_API_KEY=<TA_CLE_RAPIDAPI>
-AF_API_HOST=v3.football.api-sports.io
+# --- API-FOOTBALL ---
+API_FOOTBALL_KEY=<TA_CLE>
+API_FOOTBALL_BASE_URL=https://v3.football.api-sports.io
 
 # --- DB ---
 DATABASE_URL=postgresql://postgres:postgres@db:5432/sportsbot?schema=public
@@ -171,7 +171,7 @@ npm run test:unit
 docker compose up -d
 
 # 2) Appliquer les migrations
-docker compose exec api npx prisma migrate dev --name init
+docker compose exec api npx prisma migrate deploy
 
 # 4) Healthcheck & Swagger
 curl -s http://localhost:3000/health
@@ -182,23 +182,16 @@ open http://localhost:3000/docs
 
 ```bash
 # LIGUES
-curl -s -X POST "http://localhost:3000/import/api-football/L1/2025"  | jq  # Ligue 1
-curl -s -X POST "http://localhost:3000/import/api-football/PL/2025"  | jq  # Premier League
-curl -s -X POST "http://localhost:3000/import/api-football/SA/2025"  | jq  # Serie A
-curl -s -X POST "http://localhost:3000/import/api-football/LL/2025"  | jq  # LaLiga
-curl -s -X POST "http://localhost:3000/import/api-football/BUN/2025" | jq  # Bundesliga
-
-# COUPES NATIONALES
-curl -s -X POST "http://localhost:3000/import/football-data/FAC/2025" | jq  # FA Cup
-curl -s -X POST "http://localhost:3000/import/football-data/ELC/2025" | jq  # EFL Cup
-curl -s -X POST "http://localhost:3000/import/football-data/CDF/2025" | jq  # Coupe de France
-curl -s -X POST "http://localhost:3000/import/football-data/CDR/2025" | jq  # Copa del Rey
-curl -s -X POST "http://localhost:3000/import/football-data/DFB/2025" | jq  # DFB-Pokal
+curl -s -X POST "http://localhost:3000/import/matches/L1/2025"  | jq  # Ligue 1
+curl -s -X POST "http://localhost:3000/import/matches/PL/2025"  | jq  # Premier League
+curl -s -X POST "http://localhost:3000/import/matches/SA/2025"  | jq  # Serie A
+curl -s -X POST "http://localhost:3000/import/matches/LL/2025"  | jq  # LaLiga
+curl -s -X POST "http://localhost:3000/import/matches/BUN/2025" | jq  # Bundesliga
 
 # COUPES D'EUROPE
-curl -s -X POST "http://localhost:3000/import/api-football/UCL/2025"  | jq  # Champions League
-curl -s -X POST "http://localhost:3000/import/api-football/UEL/2025"  | jq  # Europa League
-curl -s -X POST "http://localhost:3000/import/api-football/UECL/2025" | jq  # Europa Conference League
+curl -s -X POST "http://localhost:3000/import/matches/UCL/2025"  | jq  # Champions League
+curl -s -X POST "http://localhost:3000/import/matches/UEL/2025"  | jq  # Europa League
+curl -s -X POST "http://localhost:3000/import/matches/UECL/2025" | jq  # Europa Conference League
 ```
 
 ## Import cotes
@@ -217,7 +210,7 @@ curl -s -X POST "http://localhost:3000/odds/import/upcoming?league=BUN&season=20
 
 ```bash
 curl -s -X POST \
-  "http://localhost:3000/import/players-impact/api-football/build?league=L1&season=2025" | jq
+  "http://localhost:3000/import/players-impact/build?league=L1&season=2025" | jq
 ```
 
 ## Détails
