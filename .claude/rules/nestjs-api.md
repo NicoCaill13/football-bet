@@ -6,7 +6,7 @@ paths:
 # NestJS API
 
 ## Stack
-Node.js 24 LTS, npm, NestJS 10 + Express (`@nestjs/platform-express`), TypeScript strict, CommonJS (`module: commonjs`, `target: es2021`).
+Node.js 26 LTS, npm, NestJS 10 + Express (`@nestjs/platform-express`), TypeScript strict, CommonJS (`module: commonjs`, `target: es2021`).
 Aucun alias `@/` n'est configuré : imports relatifs.
 
 ## Code legacy gelé : `src/<feature>/`

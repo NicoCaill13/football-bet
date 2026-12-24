@@ -1,5 +1,5 @@
 > **Statut** : cette API « SportsBot » (API-Football) est du code legacy gelé. Le moteur de pronostics pré-match V1.0
-> est spécifié dans [`docs/spec-v1.md`](docs/spec-v1.md). Outillage : Node 24 LTS (`.nvmrc`), npm (`package-lock.json`).
+> est spécifié dans [`docs/spec-v1.md`](docs/spec-v1.md). Outillage : Node 26 LTS (`.nvmrc`), npm (`package-lock.json`).
 
 # Moteur de pronostics pré-match V1.0
 
@@ -7,7 +7,7 @@ Moteur en ligne de commande, sans route HTTP. État par compétition et limites 
 
 ## Mise en route
 
-- Node 24 LTS (`.nvmrc`), npm, Docker.
+- Node 26 LTS (`.nvmrc`), npm, Docker.
 - Un fichier `.env` local, jamais commité, avec :
   - `ENGINE_DATABASE_URL` : base PostgreSQL du moteur, distincte de la base legacy `DATABASE_URL` ;
   - `FOOTBALL_DATA_ORG_API_KEY` : requis par `engine:sync-fixtures` uniquement.
@@ -65,7 +65,7 @@ Phase 3 ajoute **Compétitions/Saisons/Rounds**, **Calendrier/Fixtures**, **repo
 ## 🧱 Prérequis
 
 - Docker & Docker Compose
-- Node 24 LTS (`.nvmrc`, pour scripts locaux) — l’API tourne dans Docker
+- Node 26 LTS (`.nvmrc`, pour scripts locaux) — l’API tourne dans Docker
 - Token **API-FOOTBALL v3**  : `API_FOOTBALL_KEY`
 
 ---

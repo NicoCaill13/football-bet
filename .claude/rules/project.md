@@ -1,6 +1,6 @@
 # Contexte projet
 
-Moteur de pronostics football pré-match V1.0 en TypeScript strict (Node.js 24 LTS, NestJS 10 + Express, PostgreSQL, Prisma 5, Zod, Jest 30, npm, Docker Compose).
+Moteur de pronostics football pré-match V1.0 en TypeScript strict (Node.js 26 LTS, NestJS 10 + Express, PostgreSQL, Prisma 5, Zod, Jest 30, npm, Docker Compose).
 La spécification fait foi dans `docs/spec-v1.md`. Les issues GitHub de lot (#3 à #13) précisent l'ordre et les arbitrages.
 
 # Périmètre cible V1.0
