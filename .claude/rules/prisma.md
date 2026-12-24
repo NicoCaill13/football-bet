@@ -1,16 +1,10 @@
 ---
 paths:
   - "prisma/**"
-  - "src/prisma/**"
   - "src/infrastructure/persistence/**"
 ---
 
 # Prisma 5
-
-## Schéma legacy (gelé)
-- `prisma/schema.prisma`, `DATABASE_URL`, client par défaut `@prisma/client`, `PrismaService` dans `src/prisma/`.
-- Ne pas modifier. Drift connu (Lot 0) : `Player`, `TeamPlayerSeason`, `PlayerImpact` et `Match.afFixtureId` sans migration.
-- Aucun `db push` ni `migrate` sur ce schéma.
 
 ## Schéma moteur (à partir du Lot 1B)
 - `prisma/engine/schema.prisma`, `ENGINE_DATABASE_URL`, base dédiée, client généré dans une sortie distincte (fixée au Lot 1B).
@@ -25,4 +19,4 @@ paths:
 - Transactions pour le multi-étapes, `select` pour limiter les champs, erreurs Prisma typées.
 
 ## Configuration
-- Variables d'environnement contrôlées au démarrage de chaque CLI, sans Zod (pas de `@nestjs/config` : la version 12 exige NestJS 11+).
+- Variables d'environnement contrôlées au démarrage de chaque CLI, sans Zod.

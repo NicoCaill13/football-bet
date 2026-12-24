@@ -1,6 +1,6 @@
 # Contexte projet
 
-Moteur de pronostics football pré-match V1.0 en TypeScript strict (Node.js 26 LTS, NestJS 10 + Express, PostgreSQL, Prisma 5, Jest 30, npm, Docker Compose).
+Moteur de pronostics football pré-match V1.0 en TypeScript strict (Node.js 26 LTS, PostgreSQL, Prisma 5, Jest 30, npm, Docker Compose).
 La spécification fait foi dans `docs/spec-v1.md`. Les issues GitHub de lot (#3 à #13) précisent l'ordre et les arbitrages.
 
 # Périmètre cible V1.0
@@ -26,7 +26,7 @@ Règles de périmètre :
 
 1. **Pré-match uniquement** : `lockAt = scheduledKickoffAt - 5 min` (UTC). Admissible uniquement si `now < lockAt` (strict). Vérification atomique à la publication et à chaque restitution. Aucun polling live, jamais.
 2. **Moteur numérique pur et déterministe** : zéro accès DB, réseau ou `Date.now()` dans le domaine mathématique. Données, instant de décision `T`, version et config sont passés en entrée.
-3. **Architecture** : monolithe modulaire hexagonal (`domain/`, `application/`, `infrastructure/`, `interfaces/`). Ports et adaptateurs autorisés pour le nouveau moteur. Entraînements et backtests tournent dans un processus CLI distinct du serveur HTTP NestJS.
+3. **Architecture** : monolithe modulaire hexagonal (`domain/`, `application/`, `infrastructure/`, `interfaces/`). Ports et adaptateurs autorisés. Entraînements et backtests tournent en CLI. Aucune route HTTP.
 4. **Identités et éligibilité** : aucune jointure approximative silencieuse sur les noms d'équipes (`identity_resolution_queue`). Les 4 flags (`eligibleForRating`, `eligibleForGoalModel`, `eligibleForXgModel`, `eligibleForEvaluation`) sont indépendants.
 5. **Anti-fuite temporelle** : distinguer `OBSERVED` / `PUBLISHED` / `ESTIMATED`. Ne jamais utiliser `event_at` comme preuve de disponibilité d'un résultat (règle 15h vs 15h55).
 6. **Précision numérique** :
