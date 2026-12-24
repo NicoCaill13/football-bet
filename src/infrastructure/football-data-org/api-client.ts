@@ -143,10 +143,11 @@ export class FootballDataOrgClient {
     }
   }
 
+  /** One retry after a 429; a second 429 is returned for the caller to report. */
   async get(request: ApiRequest): Promise<ApiResponse> {
     const url = buildUrl(request);
     assertAllowedUrl(url);
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; ; attempt += 1) {
       const wait =
         this.lastCallAt + this.options.minIntervalMs - this.options.now();
       if (wait > 0) await this.options.sleep(wait);
@@ -168,8 +169,5 @@ export class FootballDataOrgClient {
         url: url.pathname + url.search,
       };
     }
-    throw new Error(
-      'football-data.org rate limit still exceeded after one retry.',
-    );
   }
 }
