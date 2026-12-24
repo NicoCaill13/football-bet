@@ -9,6 +9,7 @@ import {
 import { PrismaPublicationReader } from '../../infrastructure/persistence/prisma-publication-store';
 import { resourceReport } from './resource-report';
 import { requireDatabaseUrl } from './require-database-url';
+import { tally } from '../../domain/shared/tally';
 
 const USAGE = `Usage: report [--days 8] [--lookback-days 1] [--report <file.json>]
 Restitution of published pre-match predictions (CLI only, no HTTP server). Every read rechecks
@@ -87,8 +88,7 @@ async function main(): Promise<void> {
       `Pending identities ${JSON.stringify(report.pendingIdentities)}`,
     );
     const byStatus: Record<string, number> = {};
-    for (const p of report.predictions)
-      byStatus[p.status] = (byStatus[p.status] ?? 0) + 1;
+    for (const p of report.predictions) tally(byStatus, p.status);
     console.log(`Predictions ${JSON.stringify(byStatus)}`);
     for (const p of report.predictions) console.log(line(p));
     const resources = resourceReport(started);

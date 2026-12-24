@@ -30,6 +30,7 @@ import {
   MS_PER_MINUTE,
 } from '../../domain/shared/instant';
 import { AvailabilityMode } from '../../domain/temporal/availability';
+import { tally } from '../../domain/shared/tally';
 
 /** kappa = null means no league effect (kappa = Infinity, which JSON cannot carry). */
 export interface ContinentalVariant {
@@ -276,7 +277,7 @@ export function runContinental(input: {
     .sort(byKickoff);
   const skip = (record: LeagueMatchRecord, reason: string) => {
     const season = (skips[record.seasonLabel] ??= {});
-    season[reason] = (season[reason] ?? 0) + 1;
+    tally(season, reason);
   };
   for (const record of targets) {
     const decision = decisionFor(record, input.horizonMinutes, mode);

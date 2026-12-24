@@ -29,6 +29,7 @@ import {
   LeagueDataset,
   MatchResultProbabilities,
 } from '../ports/backtest-store';
+import { tally } from '../../domain/shared/tally';
 
 // v2: Kish N_eff counts bootstrap copies, Elo re-estimated per draw, per-match exclusion causes.
 export const BOOTSTRAP_RUN_VERSION = 'bootstrap-run-v2';
@@ -375,8 +376,7 @@ export function summarizeBootstrap(
     const evaluated: Record<string, number> = {};
     for (const matchId of ctx.baseProbabilities.keys()) {
       const code = codeOf.get(matchId)!;
-      if (d.probabilities.has(matchId))
-        evaluated[code] = (evaluated[code] ?? 0) + 1;
+      if (d.probabilities.has(matchId)) tally(evaluated, code);
       else
         perimeterByDraw[code].exclusions[
           d.excluded.get(matchId) ?? 'NO_GOAL_MODEL_PREDICTION'
@@ -513,7 +513,7 @@ export function prudentProbabilities(
       if (p) p.forEach((x, k) => samples[k].push(x));
       else {
         const cause = d.excluded.get(matchId) ?? 'NO_GOAL_MODEL_PREDICTION';
-        exclusions[cause] = (exclusions[cause] ?? 0) + 1;
+        tally(exclusions, cause);
       }
     }
     const successes = samples[0].length;
