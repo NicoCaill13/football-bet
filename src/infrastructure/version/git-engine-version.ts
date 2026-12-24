@@ -23,7 +23,7 @@ export function cleanEngineVersion(
   const version = gitEngineVersion(cwd);
   if (version.endsWith('-dirty') && !allowDirty)
     throw new Error(
-      'Uncommitted changes: commit first, or pass --allow-dirty (outputs not reproducible).',
+      'Uncommitted changes (untracked files included): commit first. Research commands accept --allow-dirty (outputs not reproducible).',
     );
   return version;
 }
