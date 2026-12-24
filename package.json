@@ -1,5 +1,5 @@
 {
-    "name": "sportsbot-nest",
+    "name": "football-bet",
     "version": "0.1.0",
     "private": true,
     "engines": {
@@ -51,7 +51,6 @@
         "prisma": "^5.17.0",
         "ts-jest": "^29.4.1",
         "ts-node": "^10.9.2",
-        "tslib": "^2.6.2",
         "typescript": "^5.4.5"
     }
 }
