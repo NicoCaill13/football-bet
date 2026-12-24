@@ -5,8 +5,6 @@ import {
 import { buildScopeKey } from '../../domain/identity/identity-resolution';
 import {
   buildLeagueTimeline,
-  decisionFor,
-  informationAt,
   LeagueTimeline,
 } from '../../domain/model/information-set';
 import {
@@ -16,17 +14,10 @@ import {
 } from '../../domain/model/metrics';
 import {
   DEFAULT_SOLVER_SETTINGS,
-  expectedGoals,
   FitError,
-  fitPoisson,
   POISSON_SOLVER_VERSION,
-  PoissonFit,
 } from '../../domain/model/poisson-fit';
-import {
-  extractMarkets,
-  poissonScoreMatrix,
-  RESIDUAL_MASS_LIMIT,
-} from '../../domain/model/score-matrix';
+import { RESIDUAL_MASS_LIMIT } from '../../domain/model/score-matrix';
 import { AvailabilityMode } from '../../domain/temporal/availability';
 import {
   BacktestDataSource,
@@ -37,6 +28,9 @@ import {
 } from '../ports/backtest-store';
 import { buildManifest } from '../manifests/manifest-builder';
 import { CHAMPION_GOAL_MODEL, POISSON_MODEL_VERSION } from '../models/champion';
+import { evaluatedMatch } from '../forecast/evaluated-rows';
+import { createPoissonForecaster } from '../forecast/poisson-forecaster';
+import { tally } from '../../domain/shared/tally';
 
 export interface PoissonBacktestConfig {
   readonly competitions: readonly string[];
@@ -110,75 +104,35 @@ function runLeagueHorizon(
   perimeter: string,
 ): { report: HorizonReport; predictions: PredictionRecord[] } {
   const skipped: Record<string, number> = {};
-  const fitFailures: Partial<Record<FitError, number>> = {};
-  const cache = new Map<
-    string,
-    { ok: true; fit: PoissonFit; teamIds: readonly string[] } | { ok: false }
-  >();
   const mr: { logLoss: number; brier: number }[] = [];
   const ou: { logLoss: number; brier: number }[] = [];
   const bt: { logLoss: number; brier: number }[] = [];
   const predictions: PredictionRecord[] = [];
   let estimatedInputs = 0;
-  let maxIterations = 0;
-  let maxGradient: number | null = null;
-  const skip = (reason: string) => {
-    skipped[reason] = (skipped[reason] ?? 0) + 1;
-  };
+  const forecaster = createPoissonForecaster(timeline, config);
   const targets = [...dataset.records].sort(
     (a, b) =>
       a.schedule.scheduledKickoffAt - b.schedule.scheduledKickoffAt ||
       (a.matchId < b.matchId ? -1 : 1),
   );
   for (const target of targets) {
-    const decision = decisionFor(target, horizon, timeline.mode);
+    const decision = evaluatedMatch(target, horizon, timeline.mode);
     if (!decision.ok) {
-      skip(decision.reason);
+      tally(skipped, decision.reason);
       continue;
     }
-    const info = informationAt(timeline, target, decision.decisionAt, config);
-    let entry = cache.get(info.key);
-    if (!entry) {
-      const { teamIds, problem } = info.build();
-      const fit = fitPoisson(problem, DEFAULT_SOLVER_SETTINGS);
-      if (fit.ok) {
-        entry = { ok: true, fit: fit.value, teamIds };
-        maxIterations = Math.max(
-          maxIterations,
-          fit.value.diagnostics.iterations,
-        );
-        maxGradient = Math.max(
-          maxGradient ?? 0,
-          fit.value.diagnostics.gradientMaxAbs,
-        );
-      } else {
-        entry = { ok: false };
-        fitFailures[fit.error] = (fitFailures[fit.error] ?? 0) + 1;
-      }
-      cache.set(info.key, entry);
-    }
-    if (!entry.ok) {
-      skip('FIT_FAILED');
+    const { match } = decision;
+    const forecast = forecaster.forecast(target, match.decisionAt);
+    if (!forecast.ok) {
+      const { stage, error } = forecast.error;
+      tally(skipped, stage === 'FIT' ? 'FIT_FAILED' : error);
       continue;
     }
-    const home = entry.teamIds.indexOf(target.homeTeamId);
-    const away = entry.teamIds.indexOf(target.awayTeamId);
-    const rates = expectedGoals(entry.fit, home, away);
-    const matrix = poissonScoreMatrix(rates.home, rates.away);
-    if (!matrix.ok) {
-      skip(matrix.error);
-      continue;
-    }
-    const probabilities = extractMarkets(matrix.value);
-    const result = target.result;
-    if (!result) {
-      skip('NO_RESULT');
-      continue;
-    }
+    const probabilities = forecast.value.markets;
     const scores = scorePrediction(
       probabilities,
-      result.homeGoals,
-      result.awayGoals,
+      match.homeGoals,
+      match.awayGoals,
     );
     mr.push(scores.matchResult);
     ou.push(scores.overUnder25);
@@ -187,18 +141,25 @@ function runLeagueHorizon(
       estimatedInputs += 1;
     }
     predictions.push({
-      matchId: target.matchId,
-      scheduleVersionId: target.schedule.versionId,
+      matchId: match.matchId,
+      scheduleVersionId: match.scheduleVersionId,
       scopeKey: buildScopeKey({
         competition: dataset.competitionCode,
         horizon: horizonLabel(horizon),
         perimeter,
       }),
-      decisionAt: decision.decisionAt,
-      lockAt: decision.lockAt,
+      decisionAt: match.decisionAt,
+      lockAt: match.lockAt,
       probabilities,
     });
   }
+  const fits = forecaster.fits();
+  const fitFailures: Partial<Record<FitError, number>> = {};
+  const diagnostics = fits.flatMap((fit) => {
+    if (fit.ok) return [fit.value.diagnostics];
+    tally(fitFailures, fit.error);
+    return [];
+  });
   return {
     predictions,
     report: {
@@ -206,15 +167,18 @@ function runLeagueHorizon(
       principal: horizon === config.horizonsMinutes[0],
       predictions: predictions.length,
       skipped,
-      fits: cache.size,
+      fits: fits.length,
       fitFailures,
       matchResult: summarize(mr),
       overUnder25: summarize(ou),
       btts: summarize(bt),
       estimatedInputShare:
         predictions.length === 0 ? null : estimatedInputs / predictions.length,
-      maxIterations,
-      maxGradient,
+      maxIterations: Math.max(0, ...diagnostics.map((d) => d.iterations)),
+      maxGradient:
+        diagnostics.length === 0
+          ? null
+          : Math.max(...diagnostics.map((d) => d.gradientMaxAbs)),
     },
   };
 }
