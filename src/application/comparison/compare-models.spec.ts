@@ -12,7 +12,8 @@ import {
   PredictionRecord,
   PredictionStore,
 } from '../ports/backtest-store';
-import { ComparisonConfig, compareModels } from './compare-models';
+import { compareModels } from './compare-models';
+import { ComparisonConfig } from './comparison-config';
 import { runElo } from './elo-model';
 import { runGoalModels } from './goal-models';
 import { buildLeagueTimeline } from '../../domain/model/information-set';

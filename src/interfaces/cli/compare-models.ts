@@ -1,11 +1,9 @@
 import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { PrismaClient } from '.prisma/engine-client';
-import {
-  compareModels,
-  ComparisonReport,
-  ModelSummary,
-} from '../../application/comparison/compare-models';
+import { compareModels } from '../../application/comparison/compare-models';
+import { ComparisonReport } from '../../application/comparison/comparison-report';
+import { ModelSummary } from '../../application/comparison/model-scores';
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import {
   PrismaBacktestDataSource,
