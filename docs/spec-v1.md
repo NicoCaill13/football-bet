@@ -9,7 +9,7 @@ Cette première version couvre les huit compétitions et l’ensemble des règle
 > **Note de périmètre (24 décembre 2026).** Ce document décrit la cible de la V1.0, pas l'état livré.
 >
 > - Prédites : `L1`, `LL`, `PL`, `SA`, `BUN`, et les matchs `UCL` entre clubs de ces cinq championnats.
-> - Non livrés : `UEL` et `UECL` (bloquées par le plan du fournisseur), actualités par RSS et LLM, repos et congestion.
+> - Non livrés : `UEL` et `UECL` (bloquées par le plan du fournisseur), modèle xG (aucune source retenue), actualités par RSS et LLM, repos et congestion.
 > - Le moteur s'utilise en ligne de commande. NestJS et Zod, cités au § 1, ne sont pas utilisés.
 >
 > Détail : [`stage-3-report.md`](reports/stage-3-report.md).
