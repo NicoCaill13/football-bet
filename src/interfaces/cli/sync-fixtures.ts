@@ -12,6 +12,7 @@ import { readFootballDataOrgApiKey } from '../../infrastructure/football-data-or
 import { FootballDataOrgFixtureSource } from '../../infrastructure/football-data-org/fixture-source';
 import { PrismaHistoryStore } from '../../infrastructure/persistence/prisma-history-store';
 import { resourceReport } from './resource-report';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: sync-fixtures [--competitions FL1,PD,PL,SA,BL1,CL,PPL,DED] [--seasons 2026] [--report <file.json>]
 Pre-match calendars and finished results from football-data.org (free tier, no live endpoint).
@@ -37,9 +38,7 @@ async function main(): Promise<void> {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
-  if (!process.env.ENGINE_DATABASE_URL) {
-    throw new Error('ENGINE_DATABASE_URL is required.');
-  }
+  requireDatabaseUrl();
   const clock = new SystemClock();
   const today = new Date(clock.now());
   const currentSeason =

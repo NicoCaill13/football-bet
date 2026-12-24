@@ -8,6 +8,7 @@ import { SystemClock } from '../../infrastructure/clock/system-clock';
 import { LocalFootballDataCoUkSource } from '../../infrastructure/football-data-co-uk/local-history-source';
 import { PrismaHistoryStore } from '../../infrastructure/persistence/prisma-history-store';
 import { formatCoverage, formatImportSummary } from './history-report-format';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage:
   import-history --source <dir> [--report <file.json>]   import local football-data.co.uk CSV files
@@ -28,9 +29,7 @@ async function main(): Promise<void> {
     process.exitCode = values.help ? 0 : 2;
     return;
   }
-  if (!process.env.ENGINE_DATABASE_URL) {
-    throw new Error('ENGINE_DATABASE_URL is required.');
-  }
+  requireDatabaseUrl();
   const prisma = new PrismaClient();
   try {
     const clock = new SystemClock();

@@ -5,6 +5,7 @@ import { createIdentityResolution } from '../../application/history/resolve-iden
 import { TeamId } from '../../domain/shared/ids';
 import { SystemClock } from '../../infrastructure/clock/system-clock';
 import { PrismaIdentityResolutionStore } from '../../infrastructure/persistence/prisma-identity-resolution-store';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage (TEAM identities; --provider FOOTBALL_DATA_CO_UK (default) or FOOTBALL_DATA_ORG;
 every decision needs --note):
@@ -47,9 +48,7 @@ async function main(): Promise<void> {
     process.exitCode = values.help ? 0 : 2;
     return;
   }
-  if (!process.env.ENGINE_DATABASE_URL) {
-    throw new Error('ENGINE_DATABASE_URL is required.');
-  }
+  requireDatabaseUrl();
   const prisma = new PrismaClient();
   try {
     const resolution = createIdentityResolution({

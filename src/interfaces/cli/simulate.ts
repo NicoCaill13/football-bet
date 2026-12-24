@@ -11,6 +11,7 @@ import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import { PrismaMarketDataSource } from '../../infrastructure/persistence/prisma-backtest-store';
 import { cleanEngineVersion } from '../../infrastructure/version/git-engine-version';
 import { resourceReport } from './resource-report';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: simulate --bootstrap <bootstrap-report.json> [--report <file.json>] [--allow-dirty]
 FIXED_UNIT simulation (spec 10.2 / 10.4) on the test seasons: P and Plow from the bootstrap
@@ -32,6 +33,7 @@ async function main(): Promise<void> {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
+  requireDatabaseUrl();
   const allowDirty = values['allow-dirty'] ?? false;
   const engineVersion = cleanEngineVersion(allowDirty);
   const bootstrapText = readFileSync(values.bootstrap, 'utf8');
@@ -61,8 +63,6 @@ async function main(): Promise<void> {
       fileSha256: new Sha256Hasher().sha256(bootstrapText),
     },
   };
-  if (!process.env.ENGINE_DATABASE_URL)
-    throw new Error('ENGINE_DATABASE_URL is required.');
   const prisma = new PrismaClient();
   const quotes = new Map<string, readonly MarketQuote[]>();
   try {

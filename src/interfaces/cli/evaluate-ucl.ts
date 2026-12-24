@@ -14,6 +14,7 @@ import {
   cleanEngineVersion,
   gitEngineVersion,
 } from '../../infrastructure/version/git-engine-version';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: evaluate-ucl [--report <file.json>] [--unlock-test]
 Walk-forward evaluation of 90-minute UCL probabilities. Reads the database, writes nothing to it.
@@ -76,6 +77,7 @@ async function main(): Promise<void> {
     console.log(USAGE);
     return;
   }
+  requireDatabaseUrl();
   const test = values['unlock-test'];
   const prisma = new PrismaClient();
   try {
