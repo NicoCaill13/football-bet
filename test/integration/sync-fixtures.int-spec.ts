@@ -15,6 +15,7 @@ import {
 import { Instant, instantFromEpochMs } from '../../src/domain/shared/instant';
 import { LocalFootballDataCoUkSource } from '../../src/infrastructure/football-data-co-uk/local-history-source';
 import { mapMatchesPayload } from '../../src/infrastructure/football-data-org/match-mapper';
+import { PrismaBacktestDataSource } from '../../src/infrastructure/persistence/prisma-backtest-store';
 import { PrismaHistoryStore } from '../../src/infrastructure/persistence/prisma-history-store';
 import { PrismaIdentityResolutionStore } from '../../src/infrastructure/persistence/prisma-identity-resolution-store';
 import { createTestClient, truncateAll } from './engine-test-db';
@@ -496,6 +497,21 @@ describe('Champions League sync (integration, synthetic payloads)', () => {
     const current = (await sync(2026, 'PPL')).batches[0];
     expect([current.matchesCreated, current.estimatedResultVersions]).toEqual([
       1, 0,
+    ]);
+  });
+
+  it('loads only the requested cup seasons, with the neutral flag', async () => {
+    const { records } = await new PrismaBacktestDataSource(prisma).loadLeague(
+      'UCL',
+      ['2024-2025'],
+    );
+    expect(new Set(records.map((r) => r.seasonLabel))).toEqual(
+      new Set(['2024-2025']),
+    );
+    expect(records.map((r) => r.schedule.isNeutralVenue).sort()).toEqual([
+      false,
+      false,
+      true,
     ]);
   });
 });

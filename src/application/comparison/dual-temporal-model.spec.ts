@@ -25,6 +25,7 @@ function league(): LeagueMatchRecord[] {
             versionId: `s${n}`,
             scheduledKickoffAt: instantFromEpochMs(kickoff),
             kickoffPrecision: 'EXACT_TIME',
+            isNeutralVenue: false,
             status: 'SCHEDULED',
             isConfirmed: true,
             collectedAt: instantFromEpochMs(Date.UTC(2026, 0, 1)),

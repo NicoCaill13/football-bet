@@ -19,10 +19,18 @@ const ms = (d: Date) => instantFromEpochMs(d.getTime());
 export class PrismaBacktestDataSource implements BacktestDataSource {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async loadLeague(competitionCode: string): Promise<LeagueDataset> {
+  async loadLeague(
+    competitionCode: string,
+    seasons?: readonly string[],
+  ): Promise<LeagueDataset> {
     const latest = { orderBy: { version: 'desc' as const }, take: 1 };
     const matches = await this.prisma.match.findMany({
-      where: { season: { competition: { code: competitionCode } } },
+      where: {
+        season: {
+          competition: { code: competitionCode },
+          ...(seasons ? { label: { in: [...seasons] } } : {}),
+        },
+      },
       orderBy: { id: 'asc' },
       select: {
         id: true,
@@ -78,6 +86,7 @@ export class PrismaBacktestDataSource implements BacktestDataSource {
           kickoffPrecision: s.kickoffPrecision,
           status: s.status,
           isConfirmed: s.isConfirmed,
+          isNeutralVenue: s.isNeutralVenue,
           collectedAt: ms(s.sourceArtifact.collectedAt),
           availableAt: ms(s.availableAt),
           availabilityQuality: s.availabilityQuality,

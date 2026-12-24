@@ -15,7 +15,11 @@ export interface LeagueDataset {
 }
 
 export interface BacktestDataSource {
-  loadLeague(competitionCode: string): Promise<LeagueDataset>;
+  /** `seasons` restricts what is read; other seasons are never loaded. Default: all. */
+  loadLeague(
+    competitionCode: string,
+    seasons?: readonly string[],
+  ): Promise<LeagueDataset>;
 }
 
 export interface ManifestRecord {

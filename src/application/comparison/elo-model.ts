@@ -49,6 +49,8 @@ export function runElo(input: {
   readonly config: EloConfig;
   readonly horizonsMinutes: readonly number[];
   readonly seasons: ReadonlySet<string>;
+  /** Restricts the predicted matches; every record still feeds the ratings. Default: all. */
+  readonly isTarget?: (record: LeagueMatchRecord) => boolean;
   /**
    * Temporal bootstrap: multiplicity of each rating-eligible result (k copies of the update;
    * k = 0 leaves it out). Hyperparameters stay fixed; ratings and the rolling ordered-logit
@@ -93,7 +95,10 @@ export function runElo(input: {
     const skip: Record<string, number> = {};
     skipped.set(horizon, skip);
     const decided = input.records
-      .filter((r) => input.seasons.has(r.seasonLabel))
+      .filter(
+        (r) =>
+          input.seasons.has(r.seasonLabel) && (input.isTarget?.(r) ?? true),
+      )
       .flatMap((r) => {
         const d = decisionFor(r, horizon, mode);
         if (!d.ok) {
