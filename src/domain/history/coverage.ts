@@ -16,8 +16,6 @@ export interface CompetitionCoverageConfig {
   readonly exceptions: Readonly<Record<SeasonLabel, number>>;
 }
 
-export const HISTORY_FIRST_SEASON: SeasonLabel = '2014-2015';
-
 export const HISTORY_COVERAGE: Readonly<
   Partial<Record<CompetitionCode, CompetitionCoverageConfig>>
 > = Object.freeze({

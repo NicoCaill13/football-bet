@@ -3,7 +3,6 @@ import {
   ceilOf,
   compare,
   floorOf,
-  Fraction,
   fraction,
   fractionOf,
   multiply,
@@ -68,8 +67,4 @@ export function priceAdmissible(
   const prudentOk =
     compare(multiply(c, fractionOf(prudentProbability)), ONE) > 0;
   return evOk && prudentOk;
-}
-
-export function centsToFraction(cents: bigint): Fraction {
-  return fraction(cents, 100n);
 }

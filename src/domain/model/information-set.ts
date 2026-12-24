@@ -20,8 +20,6 @@ export const BACKTEST_HORIZONS = [
   { code: 'H-10min', minutes: 10 },
 ] as const;
 export type HorizonCode = (typeof BACKTEST_HORIZONS)[number]['code'];
-export const PRIMARY_HORIZON: HorizonCode = 'H-10min';
-
 interface Timed {
   readonly collectedAt: Instant;
   readonly availableAt: Instant;

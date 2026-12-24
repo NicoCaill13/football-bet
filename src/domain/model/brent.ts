@@ -2,7 +2,6 @@
  * Brent's bounded scalar maximization (golden section + parabolic interpolation) on [lo, hi].
  * Deterministic; tolerances are versioned with the caller. Used for the Dixon-Coles rho.
  */
-export const BRENT_VERSION = 'brent-bounded-v1';
 
 export interface BrentSettings {
   /** Absolute tolerance on the argument. */
