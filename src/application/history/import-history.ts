@@ -7,11 +7,12 @@ import {
 } from '../../domain/identity/identity-resolution';
 import {
   ArtifactId,
-  CompetitionId,
+  SeasonId,
   ProviderId,
   TeamId,
 } from '../../domain/shared/ids';
 import { CivilDate, Instant } from '../../domain/shared/instant';
+import { resolveCompetition } from '../matches/resolve-competition';
 import {
   findOrCreateMatch,
   recordMatchFacts,
@@ -30,6 +31,7 @@ import {
   StoredMatchState,
 } from '../ports/history-store';
 import {
+  FOOTBALL_DATA_CO_UK,
   FOOTBALL_DATA_CO_UK_SEED,
   REGULAR_SEASON_STAGE,
 } from './history-reference';
@@ -176,7 +178,6 @@ async function importFile(
     });
     return report(null, null);
   }
-  const division = divisions[0];
   const seasonResult = resolveFileSeason(
     file.rows.map((r) => r.date),
     file.directoryName,
@@ -194,29 +195,20 @@ async function importFile(
     compareDates(a.date, b.date),
   )[0];
 
-  const competition = resolveIdentity(
-    {
-      providerId,
-      entityType: 'COMPETITION',
-      externalId: division,
-      observedName: division,
-      scope: { provider: 'FOOTBALL_DATA_CO_UK' },
-      at: firstRow.kickoff.scheduledKickoffAt,
-    },
-    await uow.findMappings(providerId, 'COMPETITION', division),
-    [],
-  );
-  if (competition.status !== 'RESOLVED') {
-    await uow.enqueueResolution(competition.entry, artifactId);
+  const competition = await resolveCompetition(uow, {
+    provider: { id: providerId, code: FOOTBALL_DATA_CO_UK },
+    externalId: divisions[0],
+    at: firstRow.kickoff.scheduledKickoffAt,
+    artifactId,
+  });
+  if (!competition) {
     counters.queuedIdentities += 1;
     counters.rowsSkippedUnresolvedIdentity = file.rows.length;
     return report(null, season);
   }
-  const competitionId = competition.internalId as CompetitionId;
-  const competitionCode = await uow.competitionCode(competitionId);
   const sortedDates = file.rows.map((r) => r.date).sort(compareDates);
   const seasonId = await uow.ensureSeason({
-    competitionId,
+    competitionId: competition.id,
     label: season,
     startsOn: sortedDates[0],
     endsOn: sortedDates[sortedDates.length - 1],
@@ -227,20 +219,54 @@ async function importFile(
     file.rows,
     providerId,
     artifactId,
-    { competition: competitionCode, season },
+    { competition: competition.code, season },
     counters,
   );
   for (const teamId of new Set(teamIds.values())) {
     await uow.ensureAffiliation(teamId, seasonId);
   }
 
+  await importRows(uow, file.rows, {
+    seasonId,
+    teamIds,
+    artifactId,
+    collectedAt,
+    counters,
+    anomalies,
+  });
+  return report(competition.code, season);
+}
+
+type Anomalies = {
+  readonly line: number;
+  readonly code: string;
+  readonly detail: string;
+}[];
+
+interface RowContext {
+  readonly artifactId: ArtifactId;
+  readonly collectedAt: Instant;
+  readonly counters: Counters;
+  readonly anomalies: Anomalies;
+}
+
+/** Imports the rows whose teams are known, then reports stored results absent from the file. */
+async function importRows(
+  uow: HistoryUnitOfWork,
+  rows: readonly HistoryRow[],
+  ctx: RowContext & {
+    readonly seasonId: SeasonId;
+    readonly teamIds: ReadonlyMap<string, TeamId>;
+  },
+): Promise<void> {
+  const { counters, anomalies } = ctx;
   const state = new Map(
-    await uow.loadSeasonState(seasonId, REGULAR_SEASON_STAGE),
+    await uow.loadSeasonState(ctx.seasonId, REGULAR_SEASON_STAGE),
   );
   const seenFixtures = new Set<string>();
-  for (const row of file.rows) {
-    const home = teamIds.get(row.homeTeamName);
-    const away = teamIds.get(row.awayTeamName);
+  for (const row of rows) {
+    const home = ctx.teamIds.get(row.homeTeamName);
+    const away = ctx.teamIds.get(row.awayTeamName);
     if (home === undefined || away === undefined) {
       counters.rowsSkippedUnresolvedIdentity += 1;
       continue;
@@ -264,20 +290,13 @@ async function importFile(
     }
     seenFixtures.add(key);
     const { match, created } = await findOrCreateMatch(uow, state, {
-      seasonId,
+      seasonId: ctx.seasonId,
       stageCode: REGULAR_SEASON_STAGE,
       homeTeamId: home,
       awayTeamId: away,
     });
     if (created) counters.matchesCreated += 1;
-    await importRow(
-      uow,
-      row,
-      match,
-      { artifactId, collectedAt },
-      counters,
-      anomalies,
-    );
+    await importRow(uow, row, match, ctx);
     counters.rowsImported += 1;
   }
 
@@ -292,7 +311,6 @@ async function importFile(
       }
     }
   }
-  return report(competitionCode, season);
 }
 
 async function resolveTeams(
@@ -340,11 +358,8 @@ async function importRow(
   uow: HistoryUnitOfWork,
   row: HistoryRow,
   match: StoredMatchState,
-  source: { readonly artifactId: ArtifactId; readonly collectedAt: Instant },
-  counters: Counters,
-  anomalies: { line: number; code: string; detail: string }[],
+  { artifactId, collectedAt, counters, anomalies }: RowContext,
 ): Promise<void> {
-  const { artifactId, collectedAt } = source;
   if (row.score === null && match.latestResult !== null) {
     anomalies.push({
       line: row.line,
