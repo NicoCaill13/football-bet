@@ -22,7 +22,7 @@ Date : 2026-12-24. Branche : `feature/pre-match-engine-stage-3`. Audit préalabl
 | Ouverture | `054a420` | Publication UCL entre clubs du Big Five |
 | 4a | `3facfbb` | Archive locale d'actualités, en observation seule |
 
-Aucune dépendance ajoutée pendant l'étape. Une seule migration, celle du lot 4a (`20261224180000_news_observation`), présente dans le code mais **non appliquée à la base `engine`**.
+Aucune dépendance ajoutée pendant l'étape. Une seule migration, celle du lot 4a (`20261224180000_news_observation`), appliquée à la base `engine` le 24 décembre 2026, après sauvegarde ; les lignes existantes sont identiques avant et après.
 
 ## 3. Couverture
 
@@ -205,7 +205,7 @@ Ajout après la rédaction initiale : `test/integration/predict-continental.int-
 - `test/architecture/news-isolation.spec.ts` échoue si un fichier hors du module d'actualités l'importe, même indirectement.
 - `test/integration/predict-continental.int-spec.ts` compare, sur données synthétiques, les sorties Big Five et UCL sans actualités, avec, puis avec des actualités contradictoires : elles sont identiques.
 
-Avec ce lot, 572 tests unitaires et 74 tests d'intégration passent. Les commandes `engine:news-*` sont manuelles, jamais en CRON, et ne fonctionneront sur `engine` qu'une fois la migration appliquée. Mode d'emploi : `docs/news-observation.md`.
+Avec ce lot, 572 tests unitaires et 74 tests d'intégration passent. Les commandes `engine:news-*` sont manuelles, jamais en CRON. Aucune actualité n'est déposée à ce jour. Mode d'emploi : `docs/news-observation.md`.
 
 Limites du lot 4a :
 
@@ -218,7 +218,6 @@ Limites du lot 4a :
 **Non livré :**
 
 - **Actualités, collecte RSS et extraction LLM** : hors du lot 4a, non démarrées. Aucun flux n'a de droits confirmés ; le fournisseur LLM et son coût restent à choisir.
-- **Migration du lot 4a sur `engine`** : non appliquée, en attente d'autorisation.
 - **Repos, congestion, effet du score de l'aller** : reportés, faute de saison de test neuve. Sans coupes nationales ni qualifications, la congestion serait sous-estimée.
 
 ## 11. État de la V1.0

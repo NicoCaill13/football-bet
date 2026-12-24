@@ -51,7 +51,7 @@ Rien n'est automatisé : chaque commande se lance à la main.
 
 - Aucun effet sur les prédictions : `observationOnly: true`, `weight: 0`. Mode d'emploi et limites : [`docs/news-observation.md`](docs/news-observation.md).
 - Les commandes `engine:news-*` sont manuelles, **jamais en CRON** : chaque fait extrait doit être relu.
-- **La base `engine` n'a pas encore reçu la migration `20261224180000_news_observation`** : ces commandes y échoueront d'ici là. Aucune migration ne part sans autorisation.
+- La base locale `engine` a reçu la migration `20261224180000_news_observation` le 24 décembre 2026. Sur une autre base, ces commandes échouent tant qu'elle n'y est pas appliquée. Aucune migration ne part sans autorisation.
 
 ---
 
