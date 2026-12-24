@@ -2,7 +2,7 @@
 
 Date : 2026-12-23. Branche : `feature/pre-match-engine-stage-2`. Base : `engine` (22 333 matchs, Big Five).
 
-**Résultats officiels : moteur `87dddf5bf5056b5eb960f2c1ac5e1cfc283ae2a0` (arbre propre)**, données `cef73695…37c6`, configuration `39e7c158…5940`. Les rapports produits sur l'ancien code (`de8cd2f-dirty`, `0885836`) sont caducs.
+**Résultats officiels : moteur `32360f2ee4fd49d71c2bbc48a7d2571dfc4861e9` (arbre propre)**, données `cef73695…37c6`, configuration `39e7c158…5940`. Les rapports produits sur l'ancien code (`de8cd2f-dirty`, `0885836`, `87dddf5`) sont caducs ; `87dddf5` reste cité pour la preuve 1 vs 3 workers (code du bootstrap inchangé depuis).
 
 ## Protocole commun
 
@@ -16,7 +16,7 @@ Date : 2026-12-23. Branche : `feature/pre-match-engine-stage-2`. Base : `engine`
   npm run engine:bootstrap -- --comparison compare.json --workers 3 --report bootstrap.json
   npm run engine:simulate -- --bootstrap bootstrap.json --report simulate.json
   ```
-- La comparaison `champion-challenger-v6` donne des métriques identiques, champ par champ, à l'exécution précédente (`v5`) : seules la persistance et les versions ont changé.
+- La comparaison `champion-challenger-v6` sur `87dddf5` donnait des métriques identiques, champ par champ, à l'exécution `v5` (seules la persistance et les versions changeaient). Sur `32360f2`, seule la calibration de sortie diffère (voir § 0 bis) : à H-10, calibration BTTS déplacée d'environ 5e-7, écarts de Log-Loss ≤ 2e-9, aucun chiffre de ce rapport modifié.
 
 ## 0. Archivage (spec 9.1)
 
@@ -24,8 +24,20 @@ Migration `20261223100000_consensus_model_families` (ajout de deux valeurs à `M
 
 | Famille | Version de modèle | Moteur | Prédictions |
 |---|---|---|---|
-| `CONSENSUS_INDEPENDENT` (`independentProbability`) | `consensus-v1-independent` | `87dddf5` | 15 188 (validation + test, 1N2 / O-U / BTTS) |
-| `CONSENSUS_WITH_MARKET` (`consensusProbability`) | `consensus-v1-with-market` | `87dddf5` | 15 188 |
+| `CONSENSUS_INDEPENDENT` (`independentProbability`) | `consensus-v1-independent` | `32360f2` | **22 782** = 7 594 matchs de test × 3 horizons (H-10, H-1h, H-24h) |
+| `CONSENSUS_WITH_MARKET` (`consensusProbability`) | `consensus-v1-with-market` | `32360f2` | **22 782** = 7 594 × 3 horizons |
+
+Couverture : saisons de test uniquement (les saisons de validation servent à apprendre poids et calibration, elles ne sont pas archivées), trois horizons, comme Poisson, Dixon-Coles et Elo. Chaque prédiction porte 1N2, O/U 2,5 et BTTS ; pour `CONSENSUS_WITH_MARKET`, le BTTS est celui de l'indépendant calibré (aucune cote BTTS, `NO_MARKET_ODDS`).
+
+Archive antérieure incomplète, conservée (tables immuables) mais remplacée : manifestes `87dddf5`, 15 188 prédictions par famille = 7 594 × **2 horizons seulement** (H-10, H-1h). H-24h manquait (7 594 prédictions par famille) à cause de l'échec ci-dessous ; une version précédente de ce rapport présentait à tort ces 15 188 lignes comme « validation + test ».
+
+## 0 bis. Échec de convergence de la calibration de sortie (corrigé)
+
+Sur `87dddf5`, la calibration de Platt du BTTS indépendant à H-24h sortait `CALIBRATION_NOT_CONVERGED` (n = 5 218, ordre des observations de `compare-models`). L'enregistrement exige les trois marchés : tout l'horizon H-24h des deux consensus sautait.
+
+Cause : Newton atteint l'optimum dès la 2e itération (loss 0,68445677, gradient ≈ 1e-9), mais le décrément (≈ 6e-16) reste au-dessus du seuil fixe 1e-16, lui-même sous la précision d'évaluation d'une moyenne de 5 218 termes (≈ √n·ε·|f| ≈ 1e-14). La recherche linéaire acceptait alors des pas de 1e-10 à perte strictement égale (le terme d'Armijo tombait sous l'ulp) : stagnation jusqu'à `NOT_CONVERGED`, quel que soit le nombre d'itérations. Un autre ordre des mêmes données convergeait.
+
+Correctif (`platt-multinomial-newton-v2`) : arrêt quand le décrément est sous max(1e-16, √n·ε·max(1, |f|)), et décroissance stricte exigée dans la recherche linéaire. Sur les données réelles, ordre officiel : convergence en 2 itérations vers [0,700541, −0,089570], identique à l'ordre inversé. Test de non-régression sur un jeu synthétique qui reproduit la stagnation (échoue en v1, passe en v2).
 
 `DUAL_TEMPORAL` n'est pas persisté : η = 0 reproduit exactement le champion (écarts appariés nuls) ; sa version est tracée dans le rapport de comparaison.
 
@@ -102,7 +114,7 @@ Périmètre évalué par tirage (gain calculé dessus) : moyenne 99,4 % du péri
 
 Succès par match : 7 277 à 300/300, 217 entre 250 et 299, 100 entre 100 et 249, **174 sous 285, aucun à 0** (contre 420 et 8 avant correction du N_eff).
 
-Reproductibilité : empreinte du résultat `8cc2142e…51c4` **identique avec 1 worker (7 473 s) et 3 workers (1 529 s)** sur les 300 tirages.
+Reproductibilité : sur `87dddf5`, empreinte du résultat `8cc2142e…51c4` **identique avec 1 worker (7 473 s) et 3 workers (1 529 s)** sur les 300 tirages. Bootstrap officiel relancé sur la comparaison `32360f2` (3 workers, empreinte `c5960c6e…ea5b`) : verdicts, périmètres et succès identiques, gains à moins de 5e-9 près (seule la calibration BTTS a bougé).
 
 ## 6. Simulation FIXED_UNIT (P = indépendant calibré, P_bas = quantile bootstrap 0,1, min_ev 2,5 %)
 
@@ -140,6 +152,7 @@ SKIP : 174 matchs (P_bas indéfini, moins de 285 tirages valides), tous tracés 
 3. Pondération des matchs avec carton rouge avant 60 min : impossible (minute absente des CSV).
 4. Bootstrap : hyperparamètres, poids et calibration de sortie restent figés (spec 9.2) ; Elo est désormais réestimé.
 5. Aucun résultat `STRICT` : cotes CSV non horodatées ; une évaluation prospective (prédictions publiées puis notées) est nécessaire avant toute décision de mise.
-6. Coût : comparaison complète ≈ 13 min ; bootstrap 1 529 s et 1,6 Go (3 workers), 7 473 s et 2,6 Go (1 worker) ; simulation 4 s.
+6. Coût : comparaison complète ≈ 13 min ; bootstrap 1 529 à 2 326 s et 1,6 Go (3 workers), 7 473 s et 2,6 Go (1 worker) ; simulation 4 s.
+7. Un échec de calibration d'un seul marché bloque l'archivage de tout l'horizon (enregistrement à trois marchés) : comportement conservé, l'échec est visible dans le rapport de comparaison.
 
 Arrêt avant l'Étape 3.
