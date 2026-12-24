@@ -4,8 +4,9 @@ import { err, ok, Result } from '../shared/result';
  * Multinomial Platt calibration after mixing (spec 9.1): q_k proportional to
  * exp(a ln p_k + b_k), b_0 = 0 (identifiability), a = 1 / temperature. Identity at a = 1, b = 0.
  * Conditional-logit Newton with backtracking on the mean Log-Loss (convex in (a, b)).
+ * v2: stopping tolerance at the evaluation precision of the mean loss, strict line-search decrease.
  */
-export const OUTPUT_CALIBRATION_VERSION = 'platt-multinomial-newton-v1';
+export const OUTPUT_CALIBRATION_VERSION = 'platt-multinomial-newton-v2';
 
 export interface CalibrationObservation {
   readonly probabilities: readonly number[];
@@ -116,10 +117,18 @@ export function fitOutputCalibration(
   for (let it = 1; it <= maxIterations; it++) {
     const dir = solve(cur.hessian, cur.gradient);
     if (!dir) return err('NOT_CONVERGED');
-    // Newton decrement g' H^-1 g / 2: below 1e-16 the loss cannot improve beyond round-off.
+    // Newton decrement g' H^-1 g / 2 = predicted loss improvement. The mean of n log terms is
+    // evaluated with a round-off of order sqrt(n) eps |f|: below that, no step can be told
+    // apart from noise and the current point is the optimum to working precision.
     const decrement =
       cur.gradient.reduce((sum, gj, j) => sum + gj * dir[j], 0) / 2;
-    if (decrement < 1e-16) {
+    const tolerance = Math.max(
+      1e-16,
+      Math.sqrt(data.length) *
+        Number.EPSILON *
+        Math.max(1, Math.abs(cur.value)),
+    );
+    if (decrement <= tolerance) {
       return ok({
         parameters: theta,
         iterations: it - 1,
@@ -131,10 +140,13 @@ export function fitOutputCalibration(
     for (let b = 0; b < 40; b++) {
       const next = theta.map((x, j) => x - t * dir[j]);
       const nextEval = evaluate(data, next);
+      // Strict decrease: once 1e-4 t g'd falls below one ulp of the loss, the Armijo bound
+      // alone would accept an equal value and the solver could stall without progress.
       if (
+        nextEval.value < cur.value &&
         nextEval.value <=
-        cur.value -
-          1e-4 * t * cur.gradient.reduce((s, gj, j) => s + gj * dir[j], 0)
+          cur.value -
+            1e-4 * t * cur.gradient.reduce((s, gj, j) => s + gj * dir[j], 0)
       ) {
         theta = next;
         cur = nextEval;

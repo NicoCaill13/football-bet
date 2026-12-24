@@ -61,6 +61,45 @@ describe('output calibration (multinomial Platt)', () => {
     expect(q[0] + q[1]).toBeCloseTo(1, 15);
   });
 
+  it('converges when the optimum is reached below the round-off of the mean loss', () => {
+    // Frozen regression (H-24h BTTS of the Stage 2 comparison, synthetic reproduction): with v1
+    // the Newton decrement stalled near 9e-16 (above 1e-16, below the evaluation noise of a
+    // mean of 5 218 log terms) while the line search kept accepting equal losses: NOT_CONVERGED.
+    const r = rng(375);
+    const data = Array.from({ length: 5218 }, () => {
+      const p = 0.35 + 0.3 * r();
+      const yes = r() < 0.5 + 0.7 * (p - 0.5) - 0.02;
+      return { probabilities: [p, 1 - p], outcome: yes ? 0 : 1 };
+    });
+    const fit = fitOutputCalibration(data);
+    expect(fit.ok).toBe(true);
+    if (!fit.ok) return;
+    expect(fit.value.iterations).toBeLessThanOrEqual(5);
+    // Order-independent optimum: the reversed sample gives the same parameters.
+    const reversed = fitOutputCalibration([...data].reverse());
+    expect(reversed.ok).toBe(true);
+    if (!reversed.ok) return;
+    fit.value.parameters.forEach((x, j) =>
+      expect(x).toBeCloseTo(reversed.value.parameters[j], 5),
+    );
+    // No neighbour improves the loss beyond round-off.
+    const loss = (theta: readonly number[]) =>
+      data.reduce(
+        (sum, o) =>
+          sum - Math.log(applyCalibration(o.probabilities, theta)[o.outcome]),
+        0,
+      ) / data.length;
+    for (const [da, db] of [
+      [1e-3, 0],
+      [-1e-3, 0],
+      [0, 1e-3],
+      [0, -1e-3],
+    ]) {
+      const [a0, b0] = fit.value.parameters;
+      expect(loss([a0 + da, b0 + db])).toBeGreaterThan(fit.value.meanLogLoss);
+    }
+  });
+
   it('rejects invalid input', () => {
     expect(fitOutputCalibration([])).toEqual({
       ok: false,
