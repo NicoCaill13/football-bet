@@ -1,6 +1,60 @@
 > **Statut** : cette API « SportsBot » (API-Football) est du code legacy gelé. Le moteur de pronostics pré-match V1.0
 > est spécifié dans [`docs/spec-v1.md`](docs/spec-v1.md). Outillage : Node 24 LTS (`.nvmrc`), npm (`package-lock.json`).
 
+# Moteur de pronostics pré-match V1.0
+
+Moteur en ligne de commande, sans route HTTP. État par compétition et limites : [`docs/reports/stage-3-report.md`](docs/reports/stage-3-report.md).
+
+## Mise en route
+
+- Node 24 LTS (`.nvmrc`), npm, Docker.
+- Un fichier `.env` local, jamais commité, avec :
+  - `ENGINE_DATABASE_URL` : base PostgreSQL du moteur, distincte de la base legacy `DATABASE_URL` ;
+  - `FOOTBALL_DATA_ORG_API_KEY` : requis par `engine:sync-fixtures` uniquement.
+
+```bash
+npm ci
+npm run engine:db:up
+npm run engine:prisma:generate
+```
+
+`engine:db:up` démarre une base vide au premier lancement : son schéma vient des migrations.
+
+## Commandes
+
+Options après `--`, par exemple `npm run engine:report -- --days 8`.
+
+| Commande | Rôle |
+|---|---|
+| `engine:db:up`, `engine:db:down` | Démarre ou arrête la base locale, données conservées |
+| `engine:prisma:generate` | Génère le client Prisma du moteur |
+| `engine:migrate:status` | Affiche les migrations en attente |
+| `engine:migrate:deploy`, `engine:migrate:dev` | Modifient le schéma : **sur autorisation explicite uniquement** |
+| `engine:import-history` | Importe des CSV football-data.co.uk déjà présents sur le disque |
+| `engine:resolve-identities` | Traite la file des identités de clubs |
+| `engine:sync-fixtures` | Synchronise calendriers et résultats terminés depuis football-data.org |
+| `engine:predict-upcoming` | Publie les prédictions pré-match des 8 prochains jours |
+| `engine:report` | Restitue les prédictions publiées, en lecture seule |
+| `engine:backtest-poisson` | Backtest du modèle Poisson |
+| `engine:compare-models` | Compare les modèles et le consensus |
+| `engine:bootstrap` | Bootstrap temporel du consensus, en lecture seule |
+| `engine:simulate` | Simulation à mise fixe, en lecture seule |
+| `engine:evaluate-ucl` | Évaluation UCL, en lecture seule. Ne plus utiliser `--unlock-test` pour choisir un réglage |
+| `engine:news-deposit` | Aperçu d'une actualité locale ; archive seulement avec `--confirm` |
+| `engine:news-verify` | Compare les textes stockés à la base |
+| `engine:news-report` | Affiche les faits connus à un instant donné |
+| `engine:news-remove` | Supprime un texte, et ses faits avec `--with-facts` |
+
+Rien n'est automatisé : chaque commande se lance à la main.
+
+## Actualités, en observation seule
+
+- Aucun effet sur les prédictions : `observationOnly: true`, `weight: 0`. Mode d'emploi et limites : [`docs/news-observation.md`](docs/news-observation.md).
+- Les commandes `engine:news-*` sont manuelles, **jamais en CRON** : chaque fait extrait doit être relu.
+- **La base `engine` n'a pas encore reçu la migration `20261224180000_news_observation`** : ces commandes y échoueront d'ici là. Aucune migration ne part sans autorisation.
+
+---
+
 # ⚽️ SportsBot API — Football 1N2 (NestJS · PostgreSQL · Prisma · Docker)
 
 Moteur **1N2** prêt à l’emploi : ingestion de **cotes**, calcul de **probas implicites** (dé-vig), **EV**, décision **1/N/2** avec **tilts Elo/xG/blessures**, **stake** (Kelly plafonné).  
@@ -11,7 +65,7 @@ Phase 3 ajoute **Compétitions/Saisons/Rounds**, **Calendrier/Fixtures**, **repo
 ## 🧱 Prérequis
 
 - Docker & Docker Compose
-- Node 18+ (pour scripts locaux) — l’API tourne dans Docker
+- Node 24 LTS (`.nvmrc`, pour scripts locaux) — l’API tourne dans Docker
 - Token **API-FOOTBALL v3**  : `API_FOOTBALL_KEY`
 
 ---

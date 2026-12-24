@@ -8,7 +8,8 @@ Date : 2026-12-24. Branche : `feature/pre-match-engine-stage-3`. Audit préalabl
 - **Test 2025-2026, lu une seule fois : PASS.** Sur 78 matchs Big Five, Log-Loss moyen de 0,7485 contre 0,7938 pour les fréquences passées, soit −0,0453 (erreur type 0,0145).
 - **Aucune comparaison au marché, ni EV, ni CLV** : aucune source de cotes UCL n'est autorisée. Battre des fréquences passées ne dit rien d'une rentabilité.
 - **UEL et UECL : bloquées par le plan** football-data.org. Aucun match, aucune prédiction.
-- **Actualités : non démarré.** Repos, congestion et effet du score de l'aller : reportés.
+- **Actualités : lot 4a livré, en observation locale.** Dépôts manuels et extraction par règles, sans LLM ni RSS. Aucun effet sur les prédictions (`observationOnly: true`, `weight: 0`).
+- **Repos, congestion et effet du score de l'aller** : reportés.
 - **L'Étape 3 n'est donc pas complète au sens de l'issue #13** (voir § 10).
 
 ## 2. État du code
@@ -19,8 +20,9 @@ Date : 2026-12-24. Branche : `feature/pre-match-engine-stage-3`. Audit préalabl
 | 1b | `bf58d71` | `PPL` et `DED` en contexte uniquement, garde anti-pronostic |
 | 2 | `3e189e2` | Modèle UCL, évaluation chronologique, réglages figés |
 | Ouverture | `054a420` | Publication UCL entre clubs du Big Five |
+| 4a | `3facfbb` | Archive locale d'actualités, en observation seule |
 
-Aucune migration et aucune dépendance ajoutée pendant l'étape.
+Aucune dépendance ajoutée pendant l'étape. Une seule migration, celle du lot 4a (`20261224180000_news_observation`), présente dans le code mais **non appliquée à la base `engine`**.
 
 ## 3. Couverture
 
@@ -192,15 +194,31 @@ Retenu : κ = 0,1, demi-vie 730 jours. Les écarts offensifs et défensifs sépa
 | Aucun appel `EL` ni code fournisseur `UCL` | Testé : refusés avant l'appel réseau |
 | Club non résolu ou hors couverture en `SKIP` | Testé |
 | Avant, à et après `lockAt` | Testé |
-| Sorties LLM sans effet sur les prédictions | **Non testé** : aucun pipeline d'actualités |
+| Sorties LLM sans effet sur les prédictions | **Non applicable tel quel** : aucune sortie LLM. Isolation du lot 4a testée, voir ci-dessous |
 
 Contrôles sur le code de l'ouverture : 488 tests unitaires et 58 tests d'intégration passent, typecheck sans erreur, lint à 0 erreur et 95 avertissements.
 
 Ajout après la rédaction initiale : `test/integration/predict-continental.int-spec.ts` exerce le run UCL de bout en bout sur une base de test, avec la configuration livrée et des données synthétiques (publication, second passage sans doublon, `SKIP` d'un match de contexte et d'un club non couvert, refus à `lockAt` et pendant le run). La suite d'intégration passe à 60 tests. Auparavant, ce chemin n'était couvert qu'en unitaire.
 
+**Lot 4a, actualités en observation.** Deux tests portent l'isolation :
+
+- `test/architecture/news-isolation.spec.ts` échoue si un fichier hors du module d'actualités l'importe, même indirectement.
+- `test/integration/predict-continental.int-spec.ts` compare, sur données synthétiques, les sorties Big Five et UCL sans actualités, avec, puis avec des actualités contradictoires : elles sont identiques.
+
+Avec ce lot, 572 tests unitaires et 74 tests d'intégration passent. Les commandes `engine:news-*` sont manuelles, jamais en CRON, et ne fonctionneront sur `engine` qu'une fois la migration appliquée. Mode d'emploi : `docs/news-observation.md`.
+
+Limites du lot 4a :
+
+- Le rappel et la précision des règles ne sont pas mesurés sur de vrais communiqués. La relecture de chaque aperçu est obligatoire.
+- Un gentilé en minuscules (« le défenseur lensois X est suspendu ») attribue à tort le joueur au club émetteur.
+- « PSG » et « Paris Saint-Germain » ne sont pas reconnus comme adversaire.
+- `OWN_NOTE` est une déclaration : un article recopié dans une note n'est pas détecté.
+- Une lecture SQL des actualités sans effet sur les sorties passerait inaperçue.
+
 **Non livré :**
 
-- **Actualités (RSS, extraction LLM)** : non démarré. Les flux et le fournisseur LLM, avec son coût éventuel, restent à choisir. Une migration sera nécessaire.
+- **Actualités, collecte RSS et extraction LLM** : hors du lot 4a, non démarrées. Aucun flux n'a de droits confirmés ; le fournisseur LLM et son coût restent à choisir.
+- **Migration du lot 4a sur `engine`** : non appliquée, en attente d'autorisation.
 - **Repos, congestion, effet du score de l'aller** : reportés, faute de saison de test neuve. Sans coupes nationales ni qualifications, la congestion serait sous-estimée.
 
 ## 11. État de la V1.0
@@ -212,7 +230,7 @@ Ajout après la rédaction initiale : `test/integration/predict-continental.int-
 | UEL, UECL | Bloquées par le plan |
 | `PPL`, `DED` | Contexte uniquement, jamais prédites |
 
-La V1.0 à huit compétitions n'est pas close. `docs/spec-v1.md` n'a pas été modifiée et décrit toujours ce périmètre initial.
+L'issue #13 reste ouverte. La V1.0 à huit compétitions n'est pas close. `docs/spec-v1.md` n'a pas été modifiée et décrit toujours ce périmètre initial.
 
 ## 12. Archives et reproduction
 
