@@ -29,6 +29,9 @@ RUN npm run build
 # --- Production runtime
 FROM node:24-bookworm-slim AS prod
 WORKDIR /app
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libssl3 ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 COPY --from=build /app/package*.json ./
 COPY --from=build /app/node_modules ./node_modules
