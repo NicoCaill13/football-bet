@@ -15,6 +15,7 @@ import {
   FootballDataOrgClient,
 } from '../../src/infrastructure/football-data-org/api-client';
 import { FootballDataOrgFixtureSource } from '../../src/infrastructure/football-data-org/fixture-source';
+import { databaseNow } from '../../src/infrastructure/persistence/database-now';
 import { PrismaHistoryStore } from '../../src/infrastructure/persistence/prisma-history-store';
 import { PrismaIdentityResolutionStore } from '../../src/infrastructure/persistence/prisma-identity-resolution-store';
 import { createTestClient, truncateAll } from './engine-test-db';
@@ -60,7 +61,7 @@ describe('fixture sync, fail closed (integration, synthetic replies)', () => {
     syncFixtures({
       source,
       store: new PrismaHistoryStore(prisma),
-      clock: new SystemClock(),
+      now: () => databaseNow(prisma),
       targets: codes.map((providerCompetitionCode) => ({
         providerCompetitionCode,
         seasonStartYear: 2026,
