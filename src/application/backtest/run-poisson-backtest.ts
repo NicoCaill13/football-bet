@@ -1,4 +1,7 @@
-import { assertForecastable } from '../../domain/competition/competition-catalog';
+import {
+  assertForecastable,
+  FORECAST_LEAGUES,
+} from '../../domain/competition/competition-catalog';
 import { buildScopeKey } from '../../domain/identity/identity-resolution';
 import {
   buildLeagueTimeline,
@@ -33,8 +36,7 @@ import {
   PredictionStore,
 } from '../ports/backtest-store';
 import { buildManifest } from '../manifests/manifest-builder';
-
-export const POISSON_MODEL_VERSION = 'poisson-independent-v1';
+import { CHAMPION_GOAL_MODEL, POISSON_MODEL_VERSION } from '../models/champion';
 
 export interface PoissonBacktestConfig {
   readonly competitions: readonly string[];
@@ -48,10 +50,10 @@ export interface PoissonBacktestConfig {
 
 export const DEFAULT_POISSON_BACKTEST_CONFIG: PoissonBacktestConfig =
   Object.freeze({
-    competitions: ['L1', 'LL', 'PL', 'SA', 'BUN'],
+    competitions: FORECAST_LEAGUES,
     horizonsMinutes: [10, 60, 1440],
-    xiPerDay: 0.0019,
-    nu: 0.01,
+    xiPerDay: CHAMPION_GOAL_MODEL.xiPerDay,
+    nu: CHAMPION_GOAL_MODEL.nu,
     xgWeight: 0,
   });
 

@@ -6,12 +6,12 @@ import { runContinental } from './continental-model';
 import {
   ContinentalEvaluationConfig,
   evaluateContinental,
-  FROZEN_UCL_VARIANT,
   TestSeasonLockedError,
   UCL_EVALUATION_CONFIG,
 } from './evaluate-continental';
 import { NationalStrengths } from '../../domain/model/national-strengths';
 import { buildLeagueTimeline } from '../../domain/model/information-set';
+import { FROZEN_UCL_VARIANT } from './ucl-settings';
 
 const clubs = (p: string) =>
   Array.from({ length: 6 }, (_, i) => `${p}${i + 1}`);

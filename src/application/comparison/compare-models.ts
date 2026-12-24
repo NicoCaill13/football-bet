@@ -1,4 +1,7 @@
-import { assertForecastable } from '../../domain/competition/competition-catalog';
+import {
+  assertForecastable,
+  FORECAST_LEAGUES,
+} from '../../domain/competition/competition-catalog';
 import { DUAL_TEMPORAL_VERSION } from '../../domain/model/dual-temporal';
 import { DIXON_COLES_VERSION } from '../../domain/model/dixon-coles';
 import { EloConfig, ELO_VERSION } from '../../domain/model/elo';
@@ -37,7 +40,11 @@ import {
 } from '../../domain/model/poisson-fit';
 import { RESIDUAL_MASS_LIMIT } from '../../domain/model/score-matrix';
 import { canonicalJson } from '../../domain/shared/canonical-json';
-import { POISSON_MODEL_VERSION } from '../backtest/run-poisson-backtest';
+import {
+  CHAMPION_GOAL_MODEL,
+  MINIMUM_EFFECTIVE_SAMPLE_SIZE,
+  POISSON_MODEL_VERSION,
+} from '../models/champion';
 import {
   buildManifest,
   datasetFingerprint,
@@ -109,7 +116,7 @@ export interface ComparisonConfig {
 }
 
 export const DEFAULT_COMPARISON_CONFIG: ComparisonConfig = Object.freeze({
-  competitions: ['L1', 'LL', 'PL', 'SA', 'BUN'],
+  competitions: FORECAST_LEAGUES,
   horizonsMinutes: [10, 60, 1440],
   primaryHorizonMinutes: 10,
   validationSeasons: ['2019-2020', '2020-2021', '2021-2022'],
@@ -125,7 +132,7 @@ export const DEFAULT_COMPARISON_CONFIG: ComparisonConfig = Object.freeze({
     regularization: [0.0001, 0.001, 0.01, 0.1],
     promotedTeamPrior: [false, true],
   },
-  minimumEffectiveSampleSize: 8,
+  minimumEffectiveSampleSize: MINIMUM_EFFECTIVE_SAMPLE_SIZE,
   effectiveSampleSizeReport: [5, 8, 12],
   eloGrid: {
     initialRating: 1500,
@@ -133,12 +140,7 @@ export const DEFAULT_COMPARISON_CONFIG: ComparisonConfig = Object.freeze({
     homeAdvantages: [40, 60, 80],
     seasonRegression: [0.1, 0.2, 0.3],
   },
-  champion: {
-    halfLifeDays: 365,
-    nu: 0.01,
-    promotedTeamPrior: false,
-    xiPerDay: 0.0019,
-  },
+  champion: { ...CHAMPION_GOAL_MODEL, promotedTeamPrior: false },
   dualTemporalGrid: {
     shortHalfLifeDays: [45, 60, 90],
     eta: [0, 0.1, 0.2, 0.3, 0.5],
