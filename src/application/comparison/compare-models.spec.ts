@@ -59,6 +59,7 @@ function syntheticLeague(): LeagueMatchRecord[] {
               versionId: `s${k}`,
               scheduledKickoffAt: at(kickoff),
               kickoffPrecision: 'EXACT_TIME',
+              isNeutralVenue: false,
               status: 'SCHEDULED',
               isConfirmed: true,
               collectedAt: at(Date.UTC(2026, 11, 22)),

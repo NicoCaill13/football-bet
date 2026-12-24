@@ -1,6 +1,7 @@
 import { deriveEligibility } from '../../domain/eligibility/eligibility';
 import { FixtureObservation } from '../../domain/fixtures/fixture-observation';
 import {
+  estimateScheduleAvailableAt,
   nextVersion,
   resultChanged,
   ScheduleFacts,
@@ -23,6 +24,10 @@ import {
   TeamId,
 } from '../../domain/shared/ids';
 import { CivilDate, Instant } from '../../domain/shared/instant';
+import {
+  estimateResultAvailableAt,
+  TimestampQuality,
+} from '../../domain/temporal/availability';
 import { Clock } from '../ports/clock';
 import { FixtureBatch, FixtureSource } from '../ports/fixture-source';
 import {
@@ -35,6 +40,10 @@ import {
 } from '../ports/history-store';
 import { REGULAR_SEASON_STAGE } from '../history/history-reference';
 import { COMPETITION_CATALOG } from '../../domain/competition/competition-catalog';
+import {
+  findSeasonFormat,
+  SeasonAvailability,
+} from '../../domain/competition/season-format';
 
 /**
  * Pre-match calendar synchronisation (spec 2: OBSERVED schedule and result versions, collected
@@ -43,6 +52,11 @@ import { COMPETITION_CATALOG } from '../../domain/competition/competition-catalo
  * time available). A version is written only when content changes; identical re-syncs only add
  * a collection link. Matches whose teams are unresolved are skipped and their teams queued,
  * with evidence-based candidates (exact kickoff + score agreement) when available.
+ *
+ * Exception: seasons declared RECONSTRUCTED in the season formats were collected after the fact.
+ * The first schedule version, and the first result of a match finished in 90 minutes, are then
+ * ESTIMATED with the same rules as the CSV import. Extra time, penalties, awards and any later
+ * correction stay OBSERVED.
  */
 export const FOOTBALL_DATA_ORG = 'FOOTBALL_DATA_ORG';
 
@@ -62,6 +76,8 @@ export const FOOTBALL_DATA_ORG_SEED: ReferenceSeed = {
     SA: 'SA',
     BL1: 'BUN',
     CL: 'UCL',
+    PPL: 'PPL',
+    DED: 'DED',
   },
 };
 
@@ -81,6 +97,8 @@ export interface SyncBatchReport {
   readonly matchesCreated: number;
   readonly scheduleVersions: number;
   readonly resultVersions: number;
+  /** Part of resultVersions whose availability is ESTIMATED (reconstructed seasons). */
+  readonly estimatedResultVersions: number;
   readonly eligibilityVersions: number;
   readonly skippedUnresolvedTeams: number;
   readonly queuedTeams: number;
@@ -107,12 +125,15 @@ const toCivil = (iso: string): CivilDate => ({
   day: Number(iso.slice(8, 10)),
 });
 
-const scheduleFacts = (o: FixtureObservation): ScheduleFacts => ({
+const scheduleFacts = (
+  o: FixtureObservation,
+  isNeutralVenue: boolean,
+): ScheduleFacts => ({
   scheduledKickoffAt: o.kickoff.scheduledKickoffAt,
   kickoffPrecision: o.kickoff.kickoffPrecision,
   status: o.status,
   isConfirmed: o.isConfirmed,
-  isNeutralVenue: false,
+  isNeutralVenue,
 });
 
 export async function syncFixtures(deps: {
@@ -177,6 +198,7 @@ async function applyBatch(
     scheduleVersions: 0,
     resultVersions: 0,
     eligibilityVersions: 0,
+    estimatedResultVersions: 0,
     skippedUnresolvedTeams: 0,
     queuedTeams: 0,
     teamCandidatesProposed: 0,
@@ -254,6 +276,8 @@ async function applyBatch(
     startsOn: toCivil(batch.season.startDate),
     endsOn: toCivil(batch.season.endDate),
   });
+
+  const format = findSeasonFormat(competitionCode, season);
 
   // Stored state per stage (regular season for leagues; provider stages for cups).
   const stages = [...new Set(batch.observations.map((o) => o.stageCode))];
@@ -333,6 +357,16 @@ async function applyBatch(
   }
 
   for (const o of batch.observations) {
+    const stage = format?.stages[o.stageCode];
+    if (format && !stage) {
+      // A declared season never guesses the format of an undeclared stage.
+      anomalies.push({
+        externalMatchId: o.externalMatchId,
+        code: 'STAGE_NOT_IN_FORMAT',
+        detail: o.stageCode,
+      });
+      continue;
+    }
     const home = resolved.get(o.homeTeam.externalId);
     const away = resolved.get(o.awayTeam.externalId);
     if (!home || !away) {
@@ -347,6 +381,8 @@ async function applyBatch(
       state: stateByStage.get(o.stageCode)!,
       artifactId,
       collectedAt,
+      isNeutralVenue: stage?.isNeutralVenue ?? false,
+      availability: format?.availability ?? 'OBSERVED',
       counters: c,
       anomalies,
     });
@@ -388,10 +424,13 @@ async function applyObservation(
     state: Map<string, StoredMatchState>;
     artifactId: ArtifactId;
     collectedAt: Instant;
+    isNeutralVenue: boolean;
+    availability: SeasonAvailability;
     counters: {
       matchesCreated: number;
       scheduleVersions: number;
       resultVersions: number;
+      estimatedResultVersions: number;
       eligibilityVersions: number;
       kickoffChanges: number;
       resultCorrections: number;
@@ -435,7 +474,7 @@ async function applyObservation(
     });
     return;
   }
-  const facts = scheduleFacts(o);
+  const facts = scheduleFacts(o, ctx.isNeutralVenue);
   if (
     !match.scheduleArtifacts.has(ctx.artifactId) &&
     scheduleChanged(match.latestSchedule?.facts ?? null, facts)
@@ -448,12 +487,16 @@ async function applyObservation(
     ) {
       ctx.counters.kickoffChanges += 1;
     }
+    const estimated =
+      ctx.availability === 'RECONSTRUCTED' && match.latestSchedule === null;
     await uow.insertScheduleVersion({
       matchId: match.matchId,
       version: nextVersion(match.latestSchedule?.version ?? null),
       facts,
-      availableAt: ctx.collectedAt,
-      availabilityQuality: 'OBSERVED',
+      availableAt: estimated
+        ? estimateScheduleAvailableAt(facts.scheduledKickoffAt)
+        : ctx.collectedAt,
+      availabilityQuality: estimated ? 'ESTIMATED' : 'OBSERVED',
       sourceArtifactId: ctx.artifactId,
     });
     ctx.counters.scheduleVersions += 1;
@@ -473,15 +516,23 @@ async function applyObservation(
       detail: `${match.latestResult.facts.homeGoals}-${match.latestResult.facts.awayGoals} -> ${resultFacts.homeGoals}-${resultFacts.awayGoals}`,
     });
   }
+  const availability = resultAvailability(
+    o,
+    ctx.availability === 'RECONSTRUCTED' && match.latestResult === null,
+    ctx.collectedAt,
+  );
   const resultVersionId = await uow.insertResultVersion({
     matchId: match.matchId,
     version: nextVersion(match.latestResult?.version ?? null),
     facts: resultFacts,
-    resultAvailableAt: ctx.collectedAt,
-    resultAvailabilityQuality: 'OBSERVED',
+    resultAvailableAt: availability.availableAt,
+    resultAvailabilityQuality: availability.quality,
     sourceArtifactId: ctx.artifactId,
   });
   ctx.counters.resultVersions += 1;
+  if (availability.quality === 'ESTIMATED') {
+    ctx.counters.estimatedResultVersions += 1;
+  }
   if (match.latestEligibility?.decidedBy === 'MANUAL') {
     ctx.anomalies.push({
       externalMatchId: o.externalMatchId,
@@ -500,6 +551,28 @@ async function applyObservation(
     }),
   });
   ctx.counters.eligibilityVersions += 1;
+}
+
+/** Kickoff + 150 min for a reconstructed 90-minute match (spec 2); collection otherwise. */
+function resultAvailability(
+  o: FixtureObservation,
+  reconstruct: boolean,
+  collectedAt: Instant,
+): { readonly availableAt: Instant; readonly quality: TimestampQuality } {
+  if (reconstruct && o.result && !o.result.wentBeyondRegulation) {
+    const estimate = estimateResultAvailableAt(
+      o.kickoff,
+      o.result.kind,
+      o.status,
+    );
+    if (estimate.ok) {
+      return {
+        availableAt: estimate.value.availableAt,
+        quality: estimate.value.availabilityQuality,
+      };
+    }
+  }
+  return { availableAt: collectedAt, quality: 'OBSERVED' };
 }
 
 /** Re-export for the CLI default stage of national leagues. */

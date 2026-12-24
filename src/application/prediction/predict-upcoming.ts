@@ -1,9 +1,8 @@
-import { buildScopeKey } from '../../domain/identity/identity-resolution';
+import { assertForecastable } from '../../domain/competition/competition-catalog';
 import {
   buildLeagueTimeline,
   informationAt,
   LeagueMatchRecord,
-  upcomingDecision,
 } from '../../domain/model/information-set';
 import {
   DEFAULT_SOLVER_SETTINGS,
@@ -13,6 +12,7 @@ import {
 } from '../../domain/model/poisson-fit';
 import {
   extractMarkets,
+  MarketProbabilities,
   poissonScoreMatrix,
 } from '../../domain/model/score-matrix';
 import { Instant, MS_PER_DAY } from '../../domain/shared/instant';
@@ -29,6 +29,7 @@ import {
   PredictionStore,
 } from '../ports/backtest-store';
 import { PublicationStore } from '../ports/publication-store';
+import { CompetitionRun, publishWindow } from './publish-window';
 
 export const PRE_MATCH_RUN_VERSION = 'pre-match-run-v1';
 
@@ -62,16 +63,6 @@ export const DEFAULT_PREDICT_UPCOMING_CONFIG: PredictUpcomingConfig =
       maxTaskDelayMinutes: DEFAULT_MAX_TASK_DELAY_MINUTES,
     },
   });
-
-export interface CompetitionRun {
-  readonly competitionCode: string;
-  /** Matches with a latest schedule kicking off in the window. */
-  readonly inWindow: number;
-  readonly published: number;
-  readonly alreadyPublished: number;
-  /** Reasons a match in the window got no new prediction (domain, fit or publication). */
-  readonly skipped: Readonly<Record<string, number>>;
-}
 
 export interface PredictUpcomingReport {
   readonly runVersion: string;
@@ -108,6 +99,7 @@ export async function predictUpcoming(deps: {
   readonly config?: PredictUpcomingConfig;
 }): Promise<PredictUpcomingReport> {
   const config = deps.config ?? DEFAULT_PREDICT_UPCOMING_CONFIG;
+  assertForecastable(config.competitions);
   const decisionAt = await deps.publications.databaseNow();
   const windowEndAt = (decisionAt + config.windowDays * MS_PER_DAY) as Instant;
 
@@ -128,40 +120,14 @@ export async function predictUpcoming(deps: {
 
   const competitions: CompetitionRun[] = [];
   for (const dataset of datasets) {
-    const skipped: Record<string, number> = {};
-    const skip = (reason: string) => {
-      skipped[reason] = (skipped[reason] ?? 0) + 1;
-    };
     const timeline = buildLeagueTimeline(
       dataset.records,
       config.availabilityMode,
     );
     const fits = new Map<string, FitEntry>();
-    let inWindow = 0;
-    let published = 0;
-    let alreadyPublished = 0;
-    const inWindowTargets = dataset.records
-      .filter((r) => {
-        const k = r.schedule.scheduledKickoffAt;
-        return decisionAt < k && k <= windowEndAt;
-      })
-      .sort(byKickoff);
-    for (const target of inWindowTargets) {
-      inWindow++;
-      if (done.has(`${target.matchId}|${target.schedule.versionId}`)) {
-        alreadyPublished++;
-        continue;
-      }
-      const decision = upcomingDecision(
-        target,
-        decisionAt,
-        windowEndAt,
-        config.availabilityMode,
-      );
-      if (!decision.ok) {
-        skip(decision.reason);
-        continue;
-      }
+    const forecast = (
+      target: LeagueMatchRecord,
+    ): MarketProbabilities | string => {
       const info = informationAt(timeline, target, decisionAt, {
         xiPerDay: config.model.xiPerDay,
         nu: config.model.nu,
@@ -175,51 +141,33 @@ export async function predictUpcoming(deps: {
           : { ok: false, error: fit.error };
         fits.set(info.key, entry);
       }
-      if (!entry.ok) {
-        skip(`FIT_FAILED:${entry.error}`);
-        continue;
-      }
+      if (!entry.ok) return `FIT_FAILED:${entry.error}`;
       const home = entry.teamIds.indexOf(target.homeTeamId);
       const away = entry.teamIds.indexOf(target.awayTeamId);
       const neff = entry.fit.diagnostics.effectiveMatches;
       if (
         Math.min(neff[home], neff[away]) < config.minimumEffectiveSampleSize
       ) {
-        skip('INSUFFICIENT_EFFECTIVE_SAMPLE');
-        continue;
+        return 'INSUFFICIENT_EFFECTIVE_SAMPLE';
       }
       const rates = expectedGoals(entry.fit, home, away);
       const matrix = poissonScoreMatrix(rates.home, rates.away);
-      if (!matrix.ok) {
-        skip(`MATRIX_${matrix.error}`);
-        continue;
-      }
-      const result = await deps.publications.publish(
-        {
-          manifestId,
-          matchId: target.matchId,
-          scheduleVersionId: target.schedule.versionId,
-          model: 'POISSON',
-          scopeKey: buildScopeKey({
-            competition: dataset.competitionCode,
-            perimeter: 'PRODUCTION',
-          }),
-          decisionAt,
-          probabilities: extractMarkets(matrix.value),
-        },
-        config.policy,
-      );
-      if (result.ok) published++;
-      else if (result.error === 'ALREADY_PUBLISHED') alreadyPublished++;
-      else skip(`PUBLICATION_${result.error}`);
-    }
-    competitions.push({
-      competitionCode: dataset.competitionCode,
-      inWindow,
-      published,
-      alreadyPublished,
-      skipped,
-    });
+      return matrix.ok
+        ? extractMarkets(matrix.value)
+        : `MATRIX_${matrix.error}`;
+    };
+    competitions.push(
+      await publishWindow({
+        dataset,
+        manifestId,
+        done,
+        decisionAt,
+        windowEndAt,
+        config,
+        publications: deps.publications,
+        forecast,
+      }),
+    );
   }
   return {
     runVersion: config.runVersion,
@@ -231,11 +179,4 @@ export async function predictUpcoming(deps: {
     windowEndAt,
     competitions,
   };
-}
-
-function byKickoff(a: LeagueMatchRecord, b: LeagueMatchRecord): number {
-  return (
-    a.schedule.scheduledKickoffAt - b.schedule.scheduledKickoffAt ||
-    (a.matchId < b.matchId ? -1 : 1)
-  );
 }

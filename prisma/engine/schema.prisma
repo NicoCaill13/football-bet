@@ -291,11 +291,12 @@ model Team {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
-  affiliations TeamAffiliation[]
-  aliases      TeamAlias[]
-  mappings     ProviderEntityMapping[]
-  homeMatches  Match[]                 @relation("HomeTeam")
-  awayMatches  Match[]                 @relation("AwayTeam")
+  affiliations  TeamAffiliation[]
+  aliases       TeamAlias[]
+  mappings      ProviderEntityMapping[]
+  homeMatches   Match[]                 @relation("HomeTeam")
+  awayMatches   Match[]                 @relation("AwayTeam")
+  newsDocuments NewsDocument[]
 }
 
 /// Historical club / competition / season affiliation: a team belongs to a league season,
@@ -469,6 +470,7 @@ model MatchScheduleVersion {
   match          Match          @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   sourceArtifact SourceArtifact @relation(fields: [sourceArtifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   predictions    Prediction[]
+  newsEvents     NewsEvent[]
   // CHECK: version >= 1; availabilityQuality = 'PUBLISHED' => publishedAt IS NOT NULL.
   // TRIGGER: reject UPDATE and DELETE.
 
@@ -686,4 +688,141 @@ model PredictionBtts {
   prediction Prediction @relation(fields: [predictionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   // CHECK: each in (0, 1]; abs(yes + no - 1) <= 1e-9.
   // TRIGGER: reject UPDATE and DELETE.
+}
+
+// ---------------------------------------------------------------------------------------------
+// News, observation only (issue #13). Read and written by the news modules exclusively; the
+// texts stay in files outside the database, named by their SHA-256.
+// ---------------------------------------------------------------------------------------------
+
+enum NewsSourceKind {
+  CLUB_STATEMENT
+  LEAGUE_STATEMENT
+}
+
+enum NewsRightsBasis {
+  OWN_NOTE
+  TERMS_ALLOW
+  WRITTEN_PERMISSION
+}
+
+enum NewsExtractionStatus {
+  COMPLETED
+  UNSUPPORTED_LANGUAGE
+}
+
+enum NewsCategory {
+  INJURY
+  SUSPENSION
+  UNSPECIFIED
+}
+
+enum NewsStatus {
+  OUT
+  DOUBTFUL
+  AVAILABLE
+}
+
+enum NewsLinkOutcome {
+  LINKED
+  NO_SIGNAL
+  NO_CANDIDATE
+  SEVERAL_CANDIDATES
+}
+
+enum NewsExpiryRule {
+  STATED_DATE
+  STATED_DURATION
+  MATCH_KICKOFF
+  STATED_DAY
+  NEXT_KNOWN_MATCH
+  DEFAULT_VALIDITY
+}
+
+enum NewsRemovalScope {
+  TEXT_ONLY
+  TEXT_AND_FACTS
+}
+
+enum NewsRemovalReason {
+  RIGHTS
+  PRIVACY
+  MISTAKE
+}
+
+/// One deposit. The same text from another URL, or about another club, is another row.
+model NewsDocument {
+  id              String          @id @default(uuid()) @db.Uuid
+  sha256          String          @db.Char(64)
+  byteSize        Int
+  issuerTeamId    String          @db.Uuid
+  sourceUrl       String
+  sourceKind      NewsSourceKind
+  publishedAt     DateTime        @db.Timestamptz(3)
+  language        String          @db.Char(2)
+  rightsBasis     NewsRightsBasis
+  rightsReference String?
+  rightsCheckedOn DateTime?       @db.Date
+  /// Database clock, stamped by trigger.
+  collectedAt     DateTime        @default(now()) @db.Timestamptz(3)
+
+  issuerTeam  Team             @relation(fields: [issuerTeamId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  extractions NewsExtraction[]
+  // CHECK: sha256 format; byteSize > 0; publishedAt <= collectedAt;
+  //        (rightsBasis = 'OWN_NOTE') = (rightsReference IS NULL) = (rightsCheckedOn IS NULL).
+  // TRIGGER: reject UPDATE; reject DELETE without a TEXT_AND_FACTS removal; reject removed texts.
+
+  @@unique([sha256, issuerTeamId, sourceUrl])
+}
+
+/// One run of one extractor version. Never regenerated: a new version adds a row.
+model NewsExtraction {
+  id               String               @id @default(uuid()) @db.Uuid
+  documentId       String               @db.Uuid
+  extractorVersion String
+  status           NewsExtractionStatus
+  /// Database clock, stamped by trigger: the only proof that the facts were known.
+  recordedAt       DateTime             @default(now()) @db.Timestamptz(3)
+
+  document NewsDocument @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  events   NewsEvent[]
+
+  @@unique([documentId, extractorVersion])
+}
+
+/// One extracted fact. The quote is a byte range of the file and its digest, never its text.
+model NewsEvent {
+  id                String           @id @default(uuid()) @db.Uuid
+  extractionId      String           @db.Uuid
+  /// As written: players are not resolved.
+  playerName        String
+  category          NewsCategory
+  status            NewsStatus
+  evidenceStart     Int
+  evidenceEnd       Int
+  evidenceSha256    String           @db.Char(64)
+  linkOutcome       NewsLinkOutcome
+  /// Schedule known when the fact was recorded; a later postponement does not move it.
+  scheduleVersionId String?          @db.Uuid
+  expiresAt         DateTime         @db.Timestamptz(3)
+  expiryRule        NewsExpiryRule
+  expiryQuality     TimestampQuality
+
+  extraction      NewsExtraction        @relation(fields: [extractionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  scheduleVersion MatchScheduleVersion? @relation(fields: [scheduleVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // CHECK: 0 <= evidenceStart < evidenceEnd; digest format; expiryQuality <> 'OBSERVED';
+  //        (linkOutcome = 'LINKED') = (scheduleVersionId IS NOT NULL).
+
+  @@index([extractionId])
+}
+
+/// Trace of a removal. Holds no name, URL or text, and outlives the rows it deleted.
+model NewsRemoval {
+  sha256    String            @db.Char(64)
+  scope     NewsRemovalScope
+  reason    NewsRemovalReason
+  /// Database clock, stamped by trigger.
+  removedAt DateTime          @default(now()) @db.Timestamptz(3)
+
+  @@id([sha256, scope])
 }

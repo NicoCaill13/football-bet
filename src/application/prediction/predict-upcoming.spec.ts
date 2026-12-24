@@ -12,6 +12,7 @@ import {
   PublicationRequest,
   PublicationStore,
 } from '../ports/publication-store';
+import { CompetitionNotForecastableError } from '../../domain/competition/competition-catalog';
 import {
   DEFAULT_PREDICT_UPCOMING_CONFIG,
   predictUpcoming,
@@ -42,6 +43,7 @@ function record(
       versionId: `${id}-s1`,
       scheduledKickoffAt: at(kickoff),
       kickoffPrecision: 'EXACT_TIME',
+      isNeutralVenue: false,
       status: 'SCHEDULED',
       isConfirmed: true,
       collectedAt: at(T - 200 * DAY),
@@ -194,5 +196,29 @@ describe('predictUpcoming', () => {
     expect(report.competitions[0].skipped).toMatchObject({
       PUBLICATION_STALE_SCHEDULE: 1,
     });
+  });
+
+  it('refuses a context league before writing anything', async () => {
+    await expect(
+      predictUpcoming({
+        source: { loadLeague: () => Promise.reject(new Error('not reached')) },
+        predictions: {
+          saveManifest: () => Promise.reject(new Error('not reached')),
+          savePredictions: () => Promise.reject(new Error('not reached')),
+        },
+        publications: {
+          databaseNow: () => Promise.reject(new Error('not reached')),
+          publishedScheduleVersions: () =>
+            Promise.reject(new Error('not reached')),
+          publish: () => Promise.reject(new Error('not reached')),
+        },
+        hasher: { sha256: () => '' },
+        engineVersion: 'test',
+        config: {
+          ...DEFAULT_PREDICT_UPCOMING_CONFIG,
+          competitions: ['L1', 'PPL'],
+        },
+      }),
+    ).rejects.toThrow(CompetitionNotForecastableError);
   });
 });

@@ -40,6 +40,7 @@ export interface LeagueMatchRecord {
     readonly kickoffPrecision: KickoffPrecision;
     readonly status: ScheduleStatus;
     readonly isConfirmed: boolean;
+    readonly isNeutralVenue: boolean;
   };
   /** Regulation-time result, or null when not played. */
   readonly result:
@@ -127,6 +128,8 @@ export interface InformationSet {
     readonly admitted: readonly LeagueMatchRecord[];
     /** Schedules of any season known at T (league membership, e.g. promoted teams). */
     readonly knownSchedules: readonly LeagueMatchRecord[];
+    /** Teams of the target-season schedules known at T: the division of that season. */
+    readonly seasonTeamIds: readonly string[];
   };
 }
 
@@ -144,7 +147,6 @@ export function informationAt(
   decisionAt: Instant,
   config: { readonly xiPerDay: number; readonly nu: number },
 ): InformationSet {
-  const nResults = prefixLength(timeline.results, decisionAt);
   const nSchedules = prefixLength(timeline.schedules, decisionAt);
   const targetKnown = timeline.schedules
     .slice(0, nSchedules)
@@ -155,9 +157,19 @@ export function informationAt(
       'Target schedule is not available at the decision instant.',
     );
   }
-  const key = [timeline.mode, target.seasonLabel, nResults, nSchedules].join(
-    '|',
-  );
+  return leagueInformationAt(timeline, target.seasonLabel, decisionAt, config);
+}
+
+/** Same information set without a target of this league (e.g. a club seen in a cup). */
+export function leagueInformationAt(
+  timeline: LeagueTimeline,
+  seasonLabel: string,
+  decisionAt: Instant,
+  config: { readonly xiPerDay: number; readonly nu: number },
+): InformationSet {
+  const nResults = prefixLength(timeline.results, decisionAt);
+  const nSchedules = prefixLength(timeline.schedules, decisionAt);
+  const key = [timeline.mode, seasonLabel, nResults, nSchedules].join('|');
   const build = () => {
     const admitted = timeline.results.slice(0, nResults).map((e) => e.record);
     const teams = new Set<string>();
@@ -165,12 +177,14 @@ export function informationAt(
       teams.add(r.homeTeamId);
       teams.add(r.awayTeamId);
     }
+    const seasonTeams = new Set<string>();
     for (const e of timeline.schedules.slice(0, nSchedules)) {
-      if (e.record.seasonLabel === target.seasonLabel) {
-        teams.add(e.record.homeTeamId);
-        teams.add(e.record.awayTeamId);
+      if (e.record.seasonLabel === seasonLabel) {
+        seasonTeams.add(e.record.homeTeamId);
+        seasonTeams.add(e.record.awayTeamId);
       }
     }
+    for (const id of seasonTeams) teams.add(id);
     const teamIds = [...teams].sort();
     const index = new Map(teamIds.map((id, i) => [id, i]));
     const latest = admitted.reduce(
@@ -196,6 +210,7 @@ export function informationAt(
       knownSchedules: timeline.schedules
         .slice(0, nSchedules)
         .map((e) => e.record),
+      seasonTeamIds: [...seasonTeams].sort(),
     };
   };
   return { key, build };
@@ -262,4 +277,12 @@ export function upcomingDecision(
     return { ok: false, reason: 'SCHEDULE_NOT_AVAILABLE' };
   }
   return { ok: true, lockAt: admissible.value.lockAt };
+}
+
+/** Deterministic processing order of targets. */
+export function byKickoff(a: LeagueMatchRecord, b: LeagueMatchRecord): number {
+  return (
+    a.schedule.scheduledKickoffAt - b.schedule.scheduledKickoffAt ||
+    (a.matchId < b.matchId ? -1 : 1)
+  );
 }

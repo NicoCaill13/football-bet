@@ -1,3 +1,4 @@
+import { assertForecastable } from '../../domain/competition/competition-catalog';
 import { DUAL_TEMPORAL_VERSION } from '../../domain/model/dual-temporal';
 import { DIXON_COLES_VERSION } from '../../domain/model/dixon-coles';
 import { EloConfig, ELO_VERSION } from '../../domain/model/elo';
@@ -388,6 +389,7 @@ export async function compareModels(deps: {
   readonly onProgress?: (message: string) => void;
 }): Promise<{ report: ComparisonReport; rhoTraces: RhoTraceLine[] }> {
   const config = deps.config ?? DEFAULT_COMPARISON_CONFIG;
+  assertForecastable(config.competitions);
   const progress = deps.onProgress ?? (() => undefined);
   const leagues = new Map<string, LeagueContext>();
   let strictAdmissible = 0;

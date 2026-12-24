@@ -29,6 +29,7 @@ function record(
       versionId: `s-${id}`,
       scheduledKickoffAt: kickoff,
       kickoffPrecision: 'EXACT_TIME',
+      isNeutralVenue: false,
       status: 'SCHEDULED',
       isConfirmed: true,
       collectedAt: COLLECTED,

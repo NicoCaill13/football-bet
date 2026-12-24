@@ -1,9 +1,17 @@
-import { COMPETITION_CATALOG } from './competition-catalog';
+import {
+  assertForecastable,
+  COMPETITION_CATALOG,
+  CompetitionNotForecastableError,
+} from './competition-catalog';
 
 describe('COMPETITION_CATALOG', () => {
   it('declares the eight V1.0 competitions with unique codes', () => {
-    const codes = COMPETITION_CATALOG.map((c) => c.code);
-    expect(new Set(codes).size).toBe(8);
+    const all = COMPETITION_CATALOG.map((c) => c.code);
+    expect(new Set(all).size).toBe(all.length);
+    const codes = COMPETITION_CATALOG.filter(
+      (c) => c.status !== 'CONTEXT_ONLY',
+    ).map((c) => c.code);
+    expect(codes).toHaveLength(8);
     expect([...codes].sort()).toEqual([
       'BUN',
       'L1',
@@ -16,15 +24,11 @@ describe('COMPETITION_CATALOG', () => {
     ]);
   });
 
-  it('declares the three UEFA competitions outside the Stage 1 pipeline', () => {
+  it('keeps UEL and UECL out of every pipeline', () => {
     const outOfPipeline = COMPETITION_CATALOG.filter(
       (c) => c.status === 'DECLARED_OUT_OF_PIPELINE',
     );
-    expect(outOfPipeline.map((c) => c.code).sort()).toEqual([
-      'UCL',
-      'UECL',
-      'UEL',
-    ]);
+    expect(outOfPipeline.map((c) => c.code).sort()).toEqual(['UECL', 'UEL']);
   });
 
   it('includes the five domestic leagues only in the Stage 1 pipeline', () => {
@@ -39,6 +43,38 @@ describe('COMPETITION_CATALOG', () => {
       'SA',
     ]);
     expect(enabled.every((c) => c.kind === 'DOMESTIC_LEAGUE')).toBe(true);
+  });
+
+  it('declares PPL and DED as context only', () => {
+    expect(
+      COMPETITION_CATALOG.filter((c) => c.status === 'CONTEXT_ONLY').map(
+        (c) => c.code,
+      ),
+    ).toEqual(['PPL', 'DED']);
+  });
+
+  it.each(['PPL', 'DED', 'UCL', 'UEL', 'UECL', 'XX'])(
+    'refuses any forecast run on %s',
+    (code) => {
+      expect(() => assertForecastable(['L1', code])).toThrow(
+        CompetitionNotForecastableError,
+      );
+    },
+  );
+
+  it('opens the continental run to UCL alone', () => {
+    const open = (code: string) => () =>
+      assertForecastable([code], 'CONTINENTAL_PIPELINE');
+    expect(open('UCL')).not.toThrow();
+    for (const code of ['UEL', 'UECL', 'PPL', 'DED', 'L1']) {
+      expect(open(code)).toThrow(CompetitionNotForecastableError);
+    }
+  });
+
+  it('accepts the five domestic leagues', () => {
+    expect(() =>
+      assertForecastable(['L1', 'LL', 'PL', 'SA', 'BUN']),
+    ).not.toThrow();
   });
 
   it('is frozen', () => {
