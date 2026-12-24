@@ -1,4 +1,8 @@
-import { Prisma, PrismaClient } from '.prisma/engine-client';
+import {
+  MatchScheduleVersion,
+  Prisma,
+  PrismaClient,
+} from '.prisma/engine-client';
 import {
   CollectionId,
   CoverageFacts,
@@ -7,6 +11,7 @@ import {
   ReferenceSeed,
   snapshotKey,
   StoredMatchState,
+  UpcomingSchedule,
   fixtureKey,
 } from '../../application/ports/history-store';
 import { EligibilityDecision } from '../../domain/eligibility/eligibility';
@@ -476,13 +481,7 @@ class PrismaHistoryUnitOfWork implements HistoryUnitOfWork {
         latestSchedule: schedule
           ? {
               version: schedule.version,
-              facts: {
-                scheduledKickoffAt: toInstant(schedule.scheduledKickoffAt),
-                kickoffPrecision: schedule.kickoffPrecision,
-                status: schedule.status,
-                isConfirmed: schedule.isConfirmed,
-                isNeutralVenue: schedule.isNeutralVenue,
-              },
+              facts: toScheduleFacts(schedule),
             }
           : null,
         latestResult: result
@@ -507,6 +506,34 @@ class PrismaHistoryUnitOfWork implements HistoryUnitOfWork {
       });
     }
     return state;
+  }
+
+  async upcomingSchedules(
+    seasonId: SeasonId,
+    after: Instant,
+  ): Promise<readonly UpcomingSchedule[]> {
+    const matches = await this.tx.match.findMany({
+      where: { seasonId },
+      select: {
+        id: true,
+        homeTeam: { select: { name: true } },
+        awayTeam: { select: { name: true } },
+        scheduleVersions: { orderBy: { version: 'desc' }, take: 1 },
+      },
+    });
+    return matches.flatMap((m) => {
+      const [latest] = m.scheduleVersions;
+      return latest && toInstant(latest.scheduledKickoffAt) > after
+        ? [
+            {
+              matchId: m.id as MatchId,
+              homeTeam: m.homeTeam.name,
+              awayTeam: m.awayTeam.name,
+              facts: toScheduleFacts(latest),
+            },
+          ]
+        : [];
+    });
   }
 
   async createMatch(input: {
@@ -661,6 +688,14 @@ class PrismaHistoryUnitOfWork implements HistoryUnitOfWork {
     return id;
   }
 }
+
+const toScheduleFacts = (v: MatchScheduleVersion): ScheduleFacts => ({
+  scheduledKickoffAt: toInstant(v.scheduledKickoffAt),
+  kickoffPrecision: v.kickoffPrecision,
+  status: v.status,
+  isConfirmed: v.isConfirmed,
+  isNeutralVenue: v.isNeutralVenue,
+});
 
 /** Same normalization as domain/history/odds: no trailing zeros ("1.50" -> "1.5"). */
 function normalizeDecimal(value: Prisma.Decimal): string {
