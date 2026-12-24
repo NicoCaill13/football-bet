@@ -24,7 +24,10 @@ describe('scripts/daily.sh', () => {
       'npm',
       `echo "$3" >> "${dir}/calls"; [ "$3" != "$FAILING" ] || exit 7`,
     );
-    fake('docker', 'exit 9');
+    fake(
+      'docker',
+      `echo docker >> "${dir}/calls"; echo dump; exit "\${DOCKER_CODE:-9}"`,
+    );
   });
 
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -64,10 +67,27 @@ describe('scripts/daily.sh', () => {
     },
   );
 
-  it('stops before the sync when the backup fails', () => {
-    const run = daily({ ENGINE_BACKUP_DIR: join(dir, 'backups') });
+  const backup = () => ({ ENGINE_BACKUP_DIR: join(dir, 'backups') });
+  // The backup script calls docker twice: the dump, then its verification.
+  const DUMP = ['docker', 'docker'];
+
+  it('backs up after the predictions and before the report', () => {
+    const run = daily({ ...backup(), DOCKER_CODE: '0' });
+    expect(run.code).toBe(0);
+    expect(run.calls).toEqual([STEPS[0], STEPS[1], ...DUMP, STEPS[2]]);
+  });
+
+  it('still backs up when the predictions fail, then stops', () => {
+    const run = daily({ ...backup(), DOCKER_CODE: '0', FAILING: STEPS[1] });
+    expect(run.code).toBe(7);
+    expect(run.calls).toEqual([STEPS[0], STEPS[1], ...DUMP]);
+    expect(run.stderr).toContain('FAILED at predict');
+  });
+
+  it('stops before the report when the backup fails', () => {
+    const run = daily(backup());
     expect(run.code).not.toBe(0);
-    expect(run.calls).toEqual([]);
+    expect(run.calls).toEqual([STEPS[0], STEPS[1], 'docker']);
     expect(run.stderr).toContain('FAILED at backup');
   });
 });
