@@ -1,6 +1,6 @@
 # Contexte projet
 
-Moteur de pronostics football pré-match V1.0 en TypeScript strict (Node.js 24 LTS, NestJS 10 + Express, PostgreSQL, Prisma 5, Zod, Jest 30, npm, Docker Compose).
+Moteur de pronostics football pré-match V1.0 en TypeScript strict (Node.js 24 LTS, NestJS 10 + Express, PostgreSQL, Prisma 5, Jest 30, npm, Docker Compose).
 La spécification fait foi dans `docs/spec-v1.md`. Les issues GitHub de lot (#3 à #13) précisent l'ordre et les arbitrages.
 
 # Périmètre cible V1.0
@@ -8,14 +8,19 @@ La spécification fait foi dans `docs/spec-v1.md`. Les issues GitHub de lot (#3 
 - 8 compétitions déclarées dès le départ : L1, LL, PL, SA, BUN, UCL, UEL, UECL. Identifiants internes indépendants des codes fournisseurs (F1, SP1, E0, I1, D1).
 - Marchés : 1N2, Over/Under 2.5, BTTS, sur 90 minutes temps additionnel inclus. Ni prolongation, ni tirs au but, ni qualification, ni live.
 
-# Scope actuel STRICT : Étape 1
+# Scope actuel (au 24 décembre 2026)
 
-- Compétitions : les 5 championnats nationaux (L1, LL, PL, SA, BUN) dans le même pipeline historique. UCL, UEL, UECL déclarées mais non implémentées.
-- Sources : CSV `football-data.co.uk` importés depuis le disque local uniquement (aucun téléchargement automatisé) + `football-data.org` (calendriers, Lot 4).
-- Modèles : Poisson, Dixon-Coles 2 étapes (w = 0), Elo 1N2, retrait de marge multiplicatif.
+Livré, voir `docs/reports/` :
+- L1, LL, PL, SA, BUN : historique, modèles, prédictions pré-match (Étapes 1 et 2).
+- UCL : matchs entre clubs de ces cinq championnats, le reste en `SKIP` (Étape 3). `PPL` et `DED` servent de contexte et ne sont jamais prédites.
+- Modèles : Poisson (production), Dixon-Coles (w = 0), Elo 1N2, consensus calibré, bootstrap temporel (Worker Threads autorisés pour lui seul), simulation `FIXED_UNIT`.
+- Actualités : dépôt manuel et extraction par règles, en observation seule (`observationOnly: true`, `weight: 0`).
+
+Règles de périmètre :
+- Sources : CSV `football-data.co.uk` importés depuis le disque local uniquement (aucun téléchargement automatisé) et `football-data.org`, plan gratuit.
 - Références de marché indépendantes : Bet365 (longitudinale), Pinnacle (historique jusqu'à sa disparition), moyenne (descriptive). Aucune substitution silencieuse.
 - Aucune logique codée en dur pour une compétition : spécificités en configuration.
-- INTERDIT pour l'instant : xG, UEFA, coupes de contexte, LLM/actualités, bootstrap, Worker Threads, abonnement payant.
+- INTERDIT sans autorisation explicite : prédiction ou synchronisation UEL/UECL, xG, coupes de contexte, repos et congestion, appel LLM, collecte RSS, effet des actualités sur les prédictions, abonnement payant.
 
 # Invariants non négociables
 

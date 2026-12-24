@@ -15,11 +15,11 @@ Aucun alias `@/` n'est configuré : imports relatifs.
 
 ## Nouveau moteur : architecture hexagonale
 - `src/domain/` : pur. Aucun import NestJS, Prisma, réseau, fs ; pas de `Date.now()`, `new Date()` sans argument, `Math.random()`. Données, instant de décision, configuration et versions passés en entrée.
-- `src/application/` : ports orientés usages (HistoricalDataSource, FixtureSource, MatchStore, PredictionStore, IdentityResolver, ExperimentStore, SnapshotReader) et cas d'usage. Ne dépend que du domaine.
+- `src/application/` : ports orientés usages (`src/application/ports/`) et cas d'usage. Ne dépend que du domaine.
 - `src/infrastructure/` : adaptateurs (persistance Prisma, fournisseurs, horloge, hachage).
-- `src/interfaces/` : `http/` (NestJS) et `cli/` (processus distinct).
+- `src/interfaces/cli/` : seule interface du moteur, en processus distinct. Aucune route HTTP.
 - Interdits : un repository par table, GenericRepository, abstraction sans justification.
-- Contrats aux frontières du moteur : Zod. Types Prisma jamais exposés au domaine ni dans les réponses HTTP.
+- Contrats aux frontières du moteur : validation explicite à l'entrée (Zod n'est pas installé). Types Prisma jamais exposés au domaine ni dans les réponses HTTP.
 - La pureté du domaine et le sens des dépendances sont vérifiés par ESLint (`.eslintrc.cjs`).
 
 ## Controllers / Services
