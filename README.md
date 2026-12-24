@@ -56,7 +56,7 @@ Rien n'est automatisé : chaque commande se lance à la main.
 
 Rien n'est planifié : installer un CRON demande une décision explicite.
 
-`scripts/daily.sh` enchaîne sauvegarde, synchronisation, prédiction et rapport, et s'arrête au premier échec avec un code non nul. La sauvegarde n'a lieu que si `ENGINE_BACKUP_DIR` est défini : [`docs/engine-backup.md`](docs/engine-backup.md).
+`scripts/daily.sh` enchaîne synchronisation, prédiction, sauvegarde et rapport, et s'arrête au premier échec avec un code non nul. La sauvegarde suit la prédiction, même si celle-ci échoue en cours de route, pour contenir les prédictions du jour. Elle n'a lieu que si `ENGINE_BACKUP_DIR` est défini : [`docs/engine-backup.md`](docs/engine-backup.md).
 
 Si un CRON est décidé :
 
