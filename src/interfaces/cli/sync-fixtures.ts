@@ -1,6 +1,4 @@
-import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { PrismaClient } from '.prisma/engine-client';
 import { syncFixtures } from '../../application/fixtures/sync-fixtures';
 import { SystemClock } from '../../infrastructure/clock/system-clock';
 import {
@@ -12,6 +10,7 @@ import { readFootballDataOrgApiKey } from '../../infrastructure/football-data-or
 import { FootballDataOrgFixtureSource } from '../../infrastructure/football-data-org/fixture-source';
 import { PrismaHistoryStore } from '../../infrastructure/persistence/prisma-history-store';
 import { resourceReport } from './resource-report';
+import { runCli, withPrisma, writeJsonReport } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 import { tally } from '../../domain/shared/tally';
 
@@ -60,8 +59,7 @@ async function main(): Promise<void> {
     now: () => Date.now(),
     minIntervalMs: FREE_TIER_MIN_INTERVAL_MS,
   });
-  const prisma = new PrismaClient();
-  try {
+  await withPrisma(async (prisma) => {
     const report = await syncFixtures({
       source: new FootballDataOrgFixtureSource(client),
       store: new PrismaHistoryStore(prisma),
@@ -102,13 +100,7 @@ async function main(): Promise<void> {
     }
     const resources = resourceReport(started);
     out(`Resources ${JSON.stringify(resources)}`);
-    if (values.report) {
-      writeFileSync(
-        values.report,
-        `${JSON.stringify({ ...report, resources }, null, 2)}\n`,
-      );
-      out(`JSON report written to ${values.report}`);
-    }
+    writeJsonReport(values.report, { ...report, resources });
     if (report.status === 'FAILED') {
       const failed = report.batches
         .filter((b) => b.failure !== null)
@@ -118,14 +110,7 @@ async function main(): Promise<void> {
         );
       throw new Error(`Incomplete sync: ${failed.join(', ')}.`);
     }
-  } finally {
-    await prisma.$disconnect();
-  }
+  });
 }
 
-main().catch((error: unknown) => {
-  process.stderr.write(
-    `${error instanceof Error ? error.message : String(error)}\n`,
-  );
-  process.exitCode = 1;
-});
+runCli(main);

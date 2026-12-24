@@ -1,6 +1,4 @@
-import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { PrismaClient } from '.prisma/engine-client';
 import {
   DEFAULT_POISSON_BACKTEST_CONFIG,
   PoissonBacktestReport,
@@ -9,10 +7,11 @@ import {
 import { MetricSummary } from '../../domain/model/metrics';
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import {
-  PrismaBacktestDataSource,
+  PrismaLeagueDataSource,
   PrismaPredictionStore,
 } from '../../infrastructure/persistence/prisma-backtest-store';
 import { gitEngineVersion } from '../../infrastructure/version/git-engine-version';
+import { runCli, withPrisma, writeJsonReport } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 
 const fmt = (v: number | null, digits = 4) =>
@@ -65,26 +64,17 @@ function printReport(r: PoissonBacktestReport): void {
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { report: { type: 'string' } } });
   requireDatabaseUrl();
-  const prisma = new PrismaClient();
-  try {
+  await withPrisma(async (prisma) => {
     const report = await runPoissonBacktest({
-      source: new PrismaBacktestDataSource(prisma),
+      source: new PrismaLeagueDataSource(prisma),
       store: new PrismaPredictionStore(prisma),
       hasher: new Sha256Hasher(),
       engineVersion: gitEngineVersion(),
       config: DEFAULT_POISSON_BACKTEST_CONFIG,
     });
     printReport(report);
-    if (values.report) {
-      writeFileSync(values.report, `${JSON.stringify(report, null, 2)}\n`);
-      console.log(`JSON report written to ${values.report}`);
-    }
-  } finally {
-    await prisma.$disconnect();
-  }
+    writeJsonReport(values.report, report);
+  });
 }
 
-main().catch((e: unknown) => {
-  console.error(e instanceof Error ? e.message : e);
-  process.exitCode = 1;
-});
+runCli(main);

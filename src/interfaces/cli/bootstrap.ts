@@ -1,8 +1,7 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { parseArgs } from 'node:util';
 import { Worker } from 'node:worker_threads';
-import { PrismaClient } from '.prisma/engine-client';
 import {
   DrawResult,
   frozenChoicesFromReport,
@@ -13,13 +12,14 @@ import {
 } from '../../application/bootstrap/run-bootstrap';
 import { DEFAULT_COMPARISON_CONFIG } from '../../application/comparison/comparison-config';
 import { datasetFingerprint } from '../../application/manifests/manifest-builder';
-import { LeagueDataset } from '../../application/ports/backtest-store';
+import { LeagueDataset } from '../../application/ports/league-data-source';
 import { canonicalJson } from '../../domain/shared/canonical-json';
 import { DEFAULT_BOOTSTRAP_CRITERION } from '../../domain/bootstrap/temporal-bootstrap';
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
-import { PrismaBacktestDataSource } from '../../infrastructure/persistence/prisma-backtest-store';
+import { PrismaLeagueDataSource } from '../../infrastructure/persistence/prisma-backtest-store';
 import { cleanEngineVersion } from '../../infrastructure/version/git-engine-version';
 import { resourceReport } from './resource-report';
+import { runCli, withPrisma, writeJsonReport } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: bootstrap --comparison <compare-report.json> [--draws 300] [--workers N] [--report <file.json>] [--allow-dirty]
@@ -78,16 +78,11 @@ async function main(): Promise<void> {
     testSeasons: config.testSeasons,
     minimumEffectiveSampleSize: config.minimumEffectiveSampleSize,
   });
-  const prisma = new PrismaClient();
   const datasets: LeagueDataset[] = [];
-  try {
+  await withPrisma(async (prisma) => {
     for (const code of config.competitions)
-      datasets.push(
-        await new PrismaBacktestDataSource(prisma).loadLeague(code),
-      );
-  } finally {
-    await prisma.$disconnect();
-  }
+      datasets.push(await new PrismaLeagueDataSource(prisma).loadLeague(code));
+  });
   const datasetSha256 = datasetFingerprint(datasets, hasher);
   if (comparison.datasetSha256 !== datasetSha256)
     throw new Error(
@@ -187,16 +182,11 @@ async function main(): Promise<void> {
     );
   console.log(`Match successes ${JSON.stringify(report.matchSuccesses)}`);
   console.log(`Resources ${JSON.stringify({ ...resources, workers })}`);
-  if (values.report) {
-    writeFileSync(
-      values.report,
-      `${JSON.stringify({ ...report, provenance, resultSha256, resources, workers, predictions })}\n`,
-    );
-    console.log(`JSON report written to ${values.report}`);
-  }
+  writeJsonReport(
+    values.report,
+    { ...report, provenance, resultSha256, resources, workers, predictions },
+    0,
+  );
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+runCli(main);

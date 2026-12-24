@@ -1,6 +1,4 @@
-import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { PrismaClient } from '.prisma/engine-client';
 import { variantKey } from '../../application/continental/continental-model';
 import {
   ContinentalEvaluationReport,
@@ -8,11 +6,12 @@ import {
 } from '../../application/continental/evaluate-continental';
 import { PairedComparison } from '../../domain/evaluation/paired-comparison';
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
-import { PrismaBacktestDataSource } from '../../infrastructure/persistence/prisma-backtest-store';
+import { PrismaLeagueDataSource } from '../../infrastructure/persistence/prisma-backtest-store';
 import {
   cleanEngineVersion,
   gitEngineVersion,
 } from '../../infrastructure/version/git-engine-version';
+import { runCli, withPrisma, writeJsonReport } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 import { FROZEN_UCL_VARIANT } from '../../application/continental/ucl-settings';
 
@@ -79,10 +78,9 @@ async function main(): Promise<void> {
   }
   requireDatabaseUrl();
   const test = values['unlock-test'];
-  const prisma = new PrismaClient();
-  try {
+  await withPrisma(async (prisma) => {
     const report = await evaluateContinental({
-      source: new PrismaBacktestDataSource(prisma),
+      source: new PrismaLeagueDataSource(prisma),
       hasher: new Sha256Hasher(),
       // The single test must be reproducible from a commit: no way around a dirty tree.
       engineVersion: test ? cleanEngineVersion(false) : gitEngineVersion(),
@@ -91,14 +89,8 @@ async function main(): Promise<void> {
         : { kind: 'SELECTION' },
     });
     print(report);
-    if (values.report)
-      writeFileSync(values.report, JSON.stringify(report, null, 2));
-  } finally {
-    await prisma.$disconnect();
-  }
+    writeJsonReport(values.report, report);
+  });
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+runCli(main);

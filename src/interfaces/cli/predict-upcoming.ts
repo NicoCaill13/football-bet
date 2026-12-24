@@ -1,6 +1,4 @@
-import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { PrismaClient } from '.prisma/engine-client';
 import {
   DEFAULT_PREDICT_UPCOMING_CONFIG,
   predictUpcoming,
@@ -9,7 +7,7 @@ import {
 import { requireFreshSync } from '../../application/prediction/require-fresh-sync';
 import { predictContinentalUpcoming } from '../../application/prediction/predict-continental-upcoming';
 import {
-  PrismaBacktestDataSource,
+  PrismaLeagueDataSource,
   PrismaPredictionStore,
 } from '../../infrastructure/persistence/prisma-backtest-store';
 import { PrismaPublicationStore } from '../../infrastructure/persistence/prisma-publication-store';
@@ -17,6 +15,7 @@ import { PrismaSyncStatusReader } from '../../infrastructure/persistence/prisma-
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import { cleanEngineVersion } from '../../infrastructure/version/git-engine-version';
 import { resourceReport } from './resource-report';
+import { runCli, withPrisma, writeJsonReport } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: predict-upcoming [--report <file.json>]
@@ -64,11 +63,10 @@ async function main(): Promise<void> {
   }
   requireDatabaseUrl();
   const engineVersion = cleanEngineVersion(false);
-  const prisma = new PrismaClient();
-  try {
+  await withPrisma(async (prisma) => {
     await requireFreshSync(new PrismaSyncStatusReader(prisma));
     const deps = {
-      source: new PrismaBacktestDataSource(prisma),
+      source: new PrismaLeagueDataSource(prisma),
       predictions: new PrismaPredictionStore(prisma),
       publications: new PrismaPublicationStore(prisma),
       hasher: new Sha256Hasher(),
@@ -83,19 +81,8 @@ async function main(): Promise<void> {
     print(report);
     print(continental);
     console.log(`Resources ${JSON.stringify(resources)}`);
-    if (values.report) {
-      writeFileSync(
-        values.report,
-        `${JSON.stringify({ ...report, continental, resources }, null, 2)}\n`,
-      );
-      console.log(`JSON report written to ${values.report}`);
-    }
-  } finally {
-    await prisma.$disconnect();
-  }
+    writeJsonReport(values.report, { ...report, continental, resources });
+  });
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+runCli(main);

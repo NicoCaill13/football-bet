@@ -1,13 +1,12 @@
-import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { PrismaClient } from '.prisma/engine-client';
 import { buildCoverageReport } from '../../application/history/coverage-report';
 import { importHistory } from '../../application/history/import-history';
 import { SystemClock } from '../../infrastructure/clock/system-clock';
 import { LocalFootballDataCoUkSource } from '../../infrastructure/football-data-co-uk/local-history-source';
 import { PrismaHistoryStore } from '../../infrastructure/persistence/prisma-history-store';
 import { formatCoverage, formatImportSummary } from './history-report-format';
+import { runCli, withPrisma, writeJsonReport } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage:
@@ -30,8 +29,7 @@ async function main(): Promise<void> {
     return;
   }
   requireDatabaseUrl();
-  const prisma = new PrismaClient();
-  try {
+  await withPrisma(async (prisma) => {
     const clock = new SystemClock();
     const store = new PrismaHistoryStore(prisma);
     const importReport = values.source
@@ -50,21 +48,8 @@ async function main(): Promise<void> {
       day: now.getUTCDate(),
     });
     process.stdout.write(`${formatCoverage(coverage)}\n`);
-    if (values.report) {
-      await writeFile(
-        resolve(values.report),
-        `${JSON.stringify({ import: importReport, coverage }, null, 2)}\n`,
-      );
-      process.stdout.write(`\nJSON report written to ${values.report}\n`);
-    }
-  } finally {
-    await prisma.$disconnect();
-  }
+    writeJsonReport(values.report, { import: importReport, coverage });
+  });
 }
 
-main().catch((error: unknown) => {
-  process.stderr.write(
-    `${error instanceof Error ? error.message : String(error)}\n`,
-  );
-  process.exitCode = 1;
-});
+runCli(main);

@@ -4,7 +4,7 @@ import {
   prepareBootstrap,
   runBootstrapDraw,
 } from '../../application/bootstrap/run-bootstrap';
-import { LeagueDataset } from '../../application/ports/backtest-store';
+import { LeagueDataset } from '../../application/ports/league-data-source';
 
 /** Worker thread for backtest bootstrap draws only (never part of an HTTP request path). */
 interface BootstrapWorkerInput {
