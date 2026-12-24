@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Daily engine run: backup, sync, predictions, report. Stops at the first failure with a non-zero
-# exit code. Installs nothing and schedules nothing. predict-upcoming keeps its own guards.
+# Daily engine run: sync, predictions, backup, report. Stops at the first failure with a non-zero
+# exit code; only a failed prediction run is still backed up first. Installs nothing and schedules
+# nothing. predict-upcoming keeps its own guards.
 # The backup runs only when ENGINE_BACKUP_DIR is set (see docs/engine-backup.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,12 +15,20 @@ run() {
   "$@"
 }
 
+run sync npm run --silent engine:sync-fixtures
+predict_code=0
+run predict npm run --silent engine:predict-upcoming || predict_code=$?
+
+# A failed run may already have published predictions, which cannot be recomputed later: they are
+# saved in all cases, before the report.
 if [ -n "${ENGINE_BACKUP_DIR:-}" ]; then
   run backup scripts/engine-backup.sh
 else
   echo 'daily: no backup, ENGINE_BACKUP_DIR is not set' >&2
 fi
-run sync npm run --silent engine:sync-fixtures
-run predict npm run --silent engine:predict-upcoming
+if [ "$predict_code" -ne 0 ]; then
+  step='predict'
+  exit "$predict_code"
+fi
 run report npm run --silent engine:report
 echo "daily: $(date -u +%Y-%m-%dT%H:%M:%SZ) done"
