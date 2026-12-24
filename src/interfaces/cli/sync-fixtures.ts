@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import { syncFixtures } from '../../application/fixtures/sync-fixtures';
+import { currentSeasonStartYear } from '../../domain/temporal/sync-readiness';
 import { SystemClock } from '../../infrastructure/clock/system-clock';
 import {
   ALLOWED_COMPETITION_CODES,
@@ -40,12 +41,9 @@ async function main(): Promise<void> {
   }
   requireDatabaseUrl();
   const clock = new SystemClock();
-  const today = new Date(clock.now());
-  const currentSeason =
-    today.getUTCMonth() >= 6
-      ? today.getUTCFullYear()
-      : today.getUTCFullYear() - 1;
-  const seasons = (values.seasons ?? String(currentSeason))
+  const seasons = (
+    values.seasons ?? String(currentSeasonStartYear(clock.now()))
+  )
     .split(',')
     .map((s) => Number(s.trim()));
   if (seasons.some((s) => !Number.isInteger(s) || s < 2000)) {
@@ -57,6 +55,7 @@ async function main(): Promise<void> {
     fetch: (url, init) => fetch(url, init),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     now: () => Date.now(),
+    random: () => Math.random(),
     minIntervalMs: FREE_TIER_MIN_INTERVAL_MS,
   });
   await withPrisma(async (prisma) => {

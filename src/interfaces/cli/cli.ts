@@ -11,6 +11,19 @@ export function runCli(main: () => Promise<void>): void {
   });
 }
 
+/** Value of a counting option, or the default when it is absent. */
+export function positiveInteger(
+  option: string,
+  value: string | undefined,
+  defaultValue: number,
+): number {
+  if (value === undefined) return defaultValue;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1)
+    throw new Error(`${option} expects a positive integer, got "${value}".`);
+  return parsed;
+}
+
 /** Runs with an engine database client, always disconnected afterwards. */
 export async function withPrisma<T>(
   run: (prisma: PrismaClient) => Promise<T>,
