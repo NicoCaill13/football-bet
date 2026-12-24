@@ -6,22 +6,26 @@ import {
   predictUpcoming,
   PredictUpcomingReport,
 } from '../../application/prediction/predict-upcoming';
+import { requireFreshSync } from '../../application/prediction/require-fresh-sync';
 import { predictContinentalUpcoming } from '../../application/prediction/predict-continental-upcoming';
 import {
   PrismaBacktestDataSource,
   PrismaPredictionStore,
 } from '../../infrastructure/persistence/prisma-backtest-store';
 import { PrismaPublicationStore } from '../../infrastructure/persistence/prisma-publication-store';
+import { PrismaSyncStatusReader } from '../../infrastructure/persistence/prisma-sync-status-reader';
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
-import { gitEngineVersion } from '../../infrastructure/version/git-engine-version';
+import { cleanEngineVersion } from '../../infrastructure/version/git-engine-version';
 import { resourceReport } from './resource-report';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: predict-upcoming [--report <file.json>]
 Champion Poisson (half-life 365 days, nu = 0.01, N_eff >= 8) for confirmed fixtures of L1, LL,
 PL, SA and BUN kicking off in the next 8 days, mode PRODUCTION, decision instant = database
 clock. Then the continental model for UCL matches between two of these leagues, under its own
 manifest; other UCL matches are skipped with a reason. Each prediction goes through the atomic pre-match publication; none is written at or
-after lockAt. Requires ENGINE_DATABASE_URL (loaded from .env). No network call.`;
+after lockAt. Refuses uncommitted or untracked files, and any latest sync that is not COMPLETED,
+older than 26 hours or missing a default competition of the current season. Requires ENGINE_DATABASE_URL (loaded from .env). No network call.`;
 
 function print(report: PredictUpcomingReport): void {
   console.log(
@@ -58,17 +62,17 @@ async function main(): Promise<void> {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
-  if (!process.env.ENGINE_DATABASE_URL) {
-    throw new Error('ENGINE_DATABASE_URL is required.');
-  }
+  requireDatabaseUrl();
+  const engineVersion = cleanEngineVersion(false);
   const prisma = new PrismaClient();
   try {
+    await requireFreshSync(new PrismaSyncStatusReader(prisma));
     const deps = {
       source: new PrismaBacktestDataSource(prisma),
       predictions: new PrismaPredictionStore(prisma),
       publications: new PrismaPublicationStore(prisma),
       hasher: new Sha256Hasher(),
-      engineVersion: gitEngineVersion(),
+      engineVersion,
     };
     const report = await predictUpcoming({
       ...deps,

@@ -2,7 +2,10 @@
     "name": "sportsbot-nest",
     "version": "0.1.0",
     "private": true,
-    "scripts": {
+    "engines": {
+    "node": ">=26 <27"
+  },
+  "scripts": {
         "start": "node dist/main.js",
         "start:dev": "nest start --watch",
         "build": "nest build",

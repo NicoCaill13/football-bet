@@ -25,4 +25,4 @@ paths:
 - Transactions pour le multi-étapes, `select` pour limiter les champs, erreurs Prisma typées.
 
 ## Configuration
-- Variables d'environnement validées par Zod (pas de `@nestjs/config` : la version 12 exige NestJS 11+).
+- Variables d'environnement contrôlées au démarrage de chaque CLI, sans Zod (pas de `@nestjs/config` : la version 12 exige NestJS 11+).

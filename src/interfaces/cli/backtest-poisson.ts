@@ -13,6 +13,7 @@ import {
   PrismaPredictionStore,
 } from '../../infrastructure/persistence/prisma-backtest-store';
 import { gitEngineVersion } from '../../infrastructure/version/git-engine-version';
+import { requireDatabaseUrl } from './require-database-url';
 
 const fmt = (v: number | null, digits = 4) =>
   v === null ? 'null' : v.toFixed(digits);
@@ -63,6 +64,7 @@ function printReport(r: PoissonBacktestReport): void {
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { report: { type: 'string' } } });
+  requireDatabaseUrl();
   const prisma = new PrismaClient();
   try {
     const report = await runPoissonBacktest({

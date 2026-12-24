@@ -12,11 +12,14 @@ import { readFootballDataOrgApiKey } from '../../infrastructure/football-data-or
 import { FootballDataOrgFixtureSource } from '../../infrastructure/football-data-org/fixture-source';
 import { PrismaHistoryStore } from '../../infrastructure/persistence/prisma-history-store';
 import { resourceReport } from './resource-report';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: sync-fixtures [--competitions FL1,PD,PL,SA,BL1,CL,PPL,DED] [--seasons 2026] [--report <file.json>]
 Pre-match calendars and finished results from football-data.org (free tier, no live endpoint).
 Requires ENGINE_DATABASE_URL and FOOTBALL_DATA_ORG_API_KEY (loaded from .env).
-Default season: the season containing today (July to June).`;
+Default season: the season containing today (July to June).
+Every target is processed and valid ones are kept; the exit code is 1 and the collection FAILED
+as soon as one target is incomplete (HTTP error, unreadable payload, unknown stage...).`;
 
 async function main(): Promise<void> {
   const started = process.hrtime.bigint();
@@ -35,9 +38,7 @@ async function main(): Promise<void> {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
-  if (!process.env.ENGINE_DATABASE_URL) {
-    throw new Error('ENGINE_DATABASE_URL is required.');
-  }
+  requireDatabaseUrl();
   const clock = new SystemClock();
   const today = new Date(clock.now());
   const currentSeason =
@@ -82,7 +83,7 @@ async function main(): Promise<void> {
       out(
         [
           b.requestPath.split('?')[0].padEnd(50),
-          String(b.httpStatus).padEnd(4),
+          String(b.httpStatus ?? '-').padEnd(4),
           (b.competitionCode ?? '-').padEnd(4),
           (b.season ?? '-').padEnd(9),
           String(b.observations).padStart(4),
@@ -106,6 +107,15 @@ async function main(): Promise<void> {
         `${JSON.stringify({ ...report, resources }, null, 2)}\n`,
       );
       out(`JSON report written to ${values.report}`);
+    }
+    if (report.status === 'FAILED') {
+      const failed = report.batches
+        .filter((b) => b.failure !== null)
+        .map(
+          (b) =>
+            `${b.target.providerCompetitionCode}/${b.target.seasonStartYear} (${b.failure})`,
+        );
+      throw new Error(`Incomplete sync: ${failed.join(', ')}.`);
     }
   } finally {
     await prisma.$disconnect();
