@@ -48,7 +48,7 @@ Rien n'est automatisé : chaque commande se lance à la main.
 
 ## Garde-fous de publication
 
-- `engine:sync-fixtures` traite toutes les compétitions et garde les réponses valides. Si une seule est incomplète, la collecte est `FAILED` et le code de sortie vaut 1.
+- `engine:sync-fixtures` traite toutes les compétitions et garde les réponses valides. Si une seule est incomplète, la collecte est `FAILED` et le code de sortie vaut 1. Une réponse est incomplète si elle porte sur une autre saison, contient un match illisible ou en conflit d'identifiant, ou ne confirme pas l'horaire d'un match encore publiable.
 - `engine:predict-upcoming` refuse d'écrire si l'arbre Git contient un fichier modifié ou non suivi, ou si la dernière synchronisation football-data.org n'est pas à la fois `COMPLETED`, terminée depuis moins de 26 heures et complète pour la saison en cours.
 - Après une synchronisation partielle (`--competitions FL1`), relancer une synchronisation avec les options par défaut avant de prédire.
 
@@ -56,7 +56,7 @@ Rien n'est automatisé : chaque commande se lance à la main.
 
 Rien n'est planifié : installer un CRON demande une décision explicite.
 
-`scripts/daily.sh` enchaîne sauvegarde, synchronisation, prédiction et rapport, et s'arrête au premier échec avec un code non nul. La sauvegarde n'a lieu que si `ENGINE_BACKUP_DIR` est défini : [`docs/engine-backup.md`](docs/engine-backup.md).
+`scripts/daily.sh` enchaîne synchronisation, prédiction, sauvegarde et rapport, et s'arrête au premier échec avec un code non nul. La sauvegarde suit la prédiction, même si celle-ci échoue en cours de route, pour contenir les prédictions du jour. Elle n'a lieu que si `ENGINE_BACKUP_DIR` est défini : [`docs/engine-backup.md`](docs/engine-backup.md).
 
 Si un CRON est décidé :
 

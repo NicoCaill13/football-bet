@@ -73,6 +73,13 @@ export const fixtureKey = (home: TeamId, away: TeamId): string =>
   `${home}|${away}`;
 
 /** All writes of one source file run in one unit of work (one database transaction). */
+export interface UpcomingSchedule {
+  readonly matchId: MatchId;
+  readonly homeTeam: string;
+  readonly awayTeam: string;
+  readonly facts: ScheduleFacts;
+}
+
 export interface HistoryUnitOfWork extends IdentityStore {
   recordArtifact(input: {
     readonly providerId: ProviderId;
@@ -96,6 +103,11 @@ export interface HistoryUnitOfWork extends IdentityStore {
     seasonId: SeasonId,
     stageCode: string,
   ): Promise<ReadonlyMap<string, StoredMatchState>>;
+  /** Latest schedule of every match of the season, all stages, kicking off after an instant. */
+  upcomingSchedules(
+    seasonId: SeasonId,
+    after: Instant,
+  ): Promise<readonly UpcomingSchedule[]>;
   createMatch(input: {
     readonly seasonId: SeasonId;
     readonly stageCode: string;

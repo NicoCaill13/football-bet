@@ -20,7 +20,7 @@ import { PrismaHistoryStore } from '../../src/infrastructure/persistence/prisma-
 import { PrismaIdentityResolutionStore } from '../../src/infrastructure/persistence/prisma-identity-resolution-store';
 import { createTestClient, truncateAll } from './engine-test-db';
 
-const match = (id: number, stage = 'REGULAR_SEASON') => ({
+const match = (id: number, stage = 'REGULAR_SEASON', changes: object = {}) => ({
   id,
   utcDate: '2027-02-06T20:00:00Z',
   status: 'TIMED',
@@ -29,9 +29,14 @@ const match = (id: number, stage = 'REGULAR_SEASON') => ({
   homeTeam: { id: id * 10 + 1, name: `Synthetic Home ${id}` },
   awayTeam: { id: id * 10 + 2, name: `Synthetic Away ${id}` },
   score: { duration: 'REGULAR', fullTime: { home: null, away: null } },
+  ...changes,
 });
 
 type Reply = { status: number; body: string } | Error;
+const calendar = (...matches: object[]): Reply => ({
+  status: 200,
+  body: JSON.stringify({ matches }),
+});
 const good = (id: number, stage?: string): Reply => ({
   status: 200,
   body: JSON.stringify({ matches: [match(id, stage)] }),
@@ -130,6 +135,101 @@ describe('fixture sync, fail closed (integration, synthetic replies)', () => {
     const r = await run(sourceOf({ CL: reply }), ['CL']);
     expect(r.batches[0].failure).toBe('STAGE_NOT_IN_FORMAT');
     expect(await storedStatus(r.collectionId)).toBe('FAILED');
+  });
+
+  it('fails on another season than the requested one, and stores nothing', async () => {
+    const past = { startDate: '2025-08-15', endDate: '2026-05-24' };
+    const reply = calendar(match(1, undefined, { season: past }));
+    const r = await run(sourceOf({ PD: reply }), ['PD']);
+    expect(r.batches[0].failure).toBe('SEASON_MISMATCH');
+    expect(r.batches[0].anomalies[0].detail).toBe('received 2025');
+    expect(await storedStatus(r.collectionId)).toBe('FAILED');
+    expect(await prisma.season.count()).toBe(0);
+  });
+
+  it.each([
+    ['UNKNOWN_STATUS', { status: 'DELAYED' }],
+    ['INVALID_KICKOFF', { utcDate: 'soon' }],
+    ['INVALID_MATCH', { id: undefined }],
+    ['INVALID_MATCH', { id: null }],
+  ])('fails on a single unreadable match (%s)', async (code, changes) => {
+    const reply = calendar(match(1), match(2, undefined, changes));
+    const r = await run(sourceOf({ PD: reply }), ['PD']);
+    expect(r.batches[0].failure).toBe('UNREADABLE_MATCH');
+    expect(r.batches[0].anomalies.map((a) => a.code)).toEqual([code]);
+    expect(await storedStatus(r.collectionId)).toBe('FAILED');
+  });
+
+  describe('with a stored calendar', () => {
+    const later = (id: number, changes: object = {}) =>
+      match(id, undefined, { utcDate: '2027-02-07T20:00:00Z', ...changes });
+
+    beforeEach(async () => {
+      const reply = calendar(match(1), match(2));
+      await run(sourceOf({ PD: reply }), ['PD']);
+      const resolution = createIdentityResolution({
+        store: new PrismaIdentityResolutionStore(prisma),
+        clock: new SystemClock(),
+        providerCode: FOOTBALL_DATA_ORG,
+      });
+      for (const id of ['11', '12', '21', '22'])
+        await resolution.createTeam(id, 'synthetic');
+      const r = await run(sourceOf({ PD: reply }), ['PD']);
+      expect(r.status).toBe('COMPLETED');
+      expect(await prisma.match.count()).toBe(2);
+    });
+
+    it('fails when a publishable match is missing, and names it', async () => {
+      const r = await run(sourceOf({ PD: calendar(later(1)) }), ['PD']);
+      expect(r.batches[0].failure).toBe('KNOWN_MATCH_NOT_UPDATED');
+      expect(r.batches[0].anomalies).toEqual([
+        {
+          externalMatchId: null,
+          code: 'KNOWN_MATCH_NOT_UPDATED',
+          detail:
+            'Synthetic Home 2 - Synthetic Away 2, 2027-02-06T20:00:00.000Z',
+        },
+      ]);
+      // The change received for the other match is kept.
+      expect(r.batches[0].kickoffChanges).toBe(1);
+      expect(await storedStatus(r.collectionId)).toBe('FAILED');
+    });
+
+    it('completes again once the match is back', async () => {
+      await run(sourceOf({ PD: calendar(match(1)) }), ['PD']);
+      const r = await run(sourceOf({ PD: calendar(match(1), later(2)) }), [
+        'PD',
+      ]);
+      expect(r.status).toBe('COMPLETED');
+    });
+
+    it('fails when an already used response comes back after a change', async () => {
+      const first = calendar(match(1), match(2));
+      await run(sourceOf({ PD: calendar(match(1), later(2)) }), ['PD']);
+      const r = await run(sourceOf({ PD: first }), ['PD']);
+      expect(r.batches[0].failure).toBe('KNOWN_MATCH_NOT_UPDATED');
+      expect(r.batches[0].anomalies[0].detail).toContain('2027-02-07');
+    });
+
+    it('accepts the absence of a match that cannot be published', async () => {
+      const postponed = match(2, undefined, { status: 'POSTPONED' });
+      await run(sourceOf({ PD: calendar(match(1), postponed) }), ['PD']);
+      const r = await run(sourceOf({ PD: calendar(match(1)) }), ['PD']);
+      expect(r.batches[0].failure).toBeNull();
+      expect(r.status).toBe('COMPLETED');
+    });
+
+    it('fails when a provider match id moves to another fixture', async () => {
+      const { homeTeam, awayTeam } = match(1);
+      const swapped = match(1, undefined, {
+        homeTeam: awayTeam,
+        awayTeam: homeTeam,
+      });
+      const reply = calendar(swapped, match(2));
+      const r = await run(sourceOf({ PD: reply }), ['PD']);
+      expect(r.batches[0].failure).toBe('MATCH_LINK_CONFLICT');
+      expect(await storedStatus(r.collectionId)).toBe('FAILED');
+    });
   });
 
   it('keeps the valid matches of a FAILED collection', async () => {

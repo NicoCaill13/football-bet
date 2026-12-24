@@ -1,5 +1,8 @@
 import { FixtureObservation } from '../../domain/fixtures/fixture-observation';
-import { ScheduleFacts } from '../../domain/history/versioning';
+import {
+  scheduleChanged,
+  ScheduleFacts,
+} from '../../domain/history/versioning';
 import {
   normalizeName,
   resolveIdentity,
@@ -10,8 +13,15 @@ import {
   StoredFinished,
 } from '../../domain/identity/match-evidence';
 import { seasonLabelFromStartYear } from '../../domain/history/season';
-import { ArtifactId, ProviderId, TeamId } from '../../domain/shared/ids';
+import {
+  ArtifactId,
+  MatchId,
+  ProviderId,
+  SeasonId,
+  TeamId,
+} from '../../domain/shared/ids';
 import { CivilDate, Instant } from '../../domain/shared/instant';
+import { checkPublicationAdmissibility } from '../../domain/temporal/lock';
 import { resolveCompetition } from '../matches/resolve-competition';
 import {
   findOrCreateMatch,
@@ -79,8 +89,25 @@ export type SyncFailure =
   | 'INVALID_JSON'
   | 'INVALID_PAYLOAD'
   | 'NO_SEASON'
+  | 'SEASON_MISMATCH'
   | 'COMPETITION_UNRESOLVED'
-  | 'STAGE_NOT_IN_FORMAT';
+  | 'STAGE_NOT_IN_FORMAT'
+  | 'UNREADABLE_MATCH'
+  | 'MATCH_LINK_CONFLICT'
+  | 'KNOWN_MATCH_NOT_UPDATED';
+
+/**
+ * One is enough to make a calendar unreliable: the match concerned would keep its previous
+ * schedule, and could be published after its real lock.
+ */
+const BLOCKING_ANOMALIES: ReadonlyMap<string, SyncFailure> = new Map([
+  ['STAGE_NOT_IN_FORMAT', 'STAGE_NOT_IN_FORMAT'],
+  ['INVALID_MATCH', 'UNREADABLE_MATCH'],
+  ['INVALID_KICKOFF', 'UNREADABLE_MATCH'],
+  ['UNKNOWN_STATUS', 'UNREADABLE_MATCH'],
+  ['MATCH_LINK_CONFLICT', 'MATCH_LINK_CONFLICT'],
+  ['KNOWN_MATCH_NOT_UPDATED', 'KNOWN_MATCH_NOT_UPDATED'],
+]);
 
 export interface SyncBatchReport {
   readonly target: SyncTarget;
@@ -178,7 +205,7 @@ function unusableBatchFailure(batch: FixtureBatch): SyncFailure {
   const codes = batch.anomalies.map((a) => a.code);
   if (codes.includes('INVALID_JSON')) return 'INVALID_JSON';
   if (codes.includes('INVALID_PAYLOAD')) return 'INVALID_PAYLOAD';
-  return 'NO_SEASON';
+  return batch.season === null ? 'NO_SEASON' : 'SEASON_MISMATCH';
 }
 
 /**
@@ -258,7 +285,10 @@ async function applyBatch(
   batch: FixtureBatch,
   ctx: BatchContext,
 ): Promise<SyncBatchReport> {
-  if (batch.httpStatus !== 200 || batch.season === null)
+  if (
+    batch.httpStatus !== 200 ||
+    batch.season?.startYear !== ctx.target.seasonStartYear
+  )
     return unusableBatch(batch, ctx.target);
   const { target, providerId, collectionId, collectedAt } = ctx;
   const anomalies = [...batch.anomalies];
@@ -323,6 +353,7 @@ async function applyBatch(
   }
 
   const format = findSeasonFormat(competition.code, season);
+  const synced = new Set<MatchId>();
   for (const o of batch.observations) {
     const stage = format?.stages[o.stageCode];
     if (format && !stage) {
@@ -340,7 +371,7 @@ async function applyBatch(
       c.skippedUnresolvedTeams += 1;
       continue;
     }
-    await applyObservation(uow, o, {
+    const matchId = await applyObservation(uow, o, {
       providerId,
       seasonId,
       home,
@@ -353,14 +384,39 @@ async function applyBatch(
       counters: c,
       anomalies,
     });
+    if (matchId) synced.add(matchId);
   }
+  anomalies.push(
+    ...(await outdatedMatches(uow, { seasonId, synced, at: collectedAt })),
+  );
+  const blocking = anomalies.find((a) => BLOCKING_ANOMALIES.has(a.code));
   return report(
     competition.code,
-    // One unknown stage is enough: the calendar of a declared season is then unreliable.
-    anomalies.some((a) => a.code === 'STAGE_NOT_IN_FORMAT')
-      ? 'STAGE_NOT_IN_FORMAT'
-      : null,
+    blocking ? BLOCKING_ANOMALIES.get(blocking.code)! : null,
   );
+}
+
+/** Known matches that could still be published, on a schedule the response did not confirm. */
+async function outdatedMatches(
+  uow: HistoryUnitOfWork,
+  input: {
+    readonly seasonId: SeasonId;
+    readonly synced: ReadonlySet<MatchId>;
+    readonly at: Instant;
+  },
+): Promise<Anomalies> {
+  const upcoming = await uow.upcomingSchedules(input.seasonId, input.at);
+  return upcoming
+    .filter(
+      (m) =>
+        !input.synced.has(m.matchId) &&
+        checkPublicationAdmissibility(m.facts, input.at).ok,
+    )
+    .map((m) => ({
+      externalMatchId: null,
+      code: 'KNOWN_MATCH_NOT_UPDATED',
+      detail: `${m.homeTeam} - ${m.awayTeam}, ${new Date(m.facts.scheduledKickoffAt).toISOString()}`,
+    }));
 }
 
 const batchFacts = (batch: FixtureBatch, target: SyncTarget) => ({
@@ -370,7 +426,7 @@ const batchFacts = (batch: FixtureBatch, target: SyncTarget) => ({
   observations: batch.observations.length,
 });
 
-/** Report of a response without a usable season: nothing is written. */
+/** Report of a response without the requested season: nothing is written. */
 function unusableBatch(
   batch: FixtureBatch,
   target: SyncTarget,
@@ -381,7 +437,10 @@ function unusableBatch(
     anomalies.push({
       externalMatchId: null,
       code: failure,
-      detail: String(batch.httpStatus),
+      detail:
+        failure === 'SEASON_MISMATCH'
+          ? `received ${batch.season?.startYear}`
+          : String(batch.httpStatus),
     });
   return {
     ...batchFacts(batch, target),
@@ -501,12 +560,13 @@ function storedFinished(
   return out;
 }
 
+/** Returns the match when its stored schedule is now the observed one, null otherwise. */
 async function applyObservation(
   uow: HistoryUnitOfWork,
   o: FixtureObservation,
   ctx: {
     providerId: ProviderId;
-    seasonId: Parameters<HistoryUnitOfWork['createMatch']>[0]['seasonId'];
+    seasonId: SeasonId;
     home: TeamId;
     away: TeamId;
     state: Map<string, StoredMatchState>;
@@ -525,7 +585,7 @@ async function applyObservation(
     };
     anomalies: SyncBatchReport['anomalies'][number][];
   },
-): Promise<void> {
+): Promise<MatchId | null> {
   const { match, created } = await findOrCreateMatch(uow, ctx.state, {
     seasonId: ctx.seasonId,
     stageCode: o.stageCode,
@@ -545,12 +605,13 @@ async function applyObservation(
       code: 'MATCH_LINK_CONFLICT',
       detail: `Provider id already linked to ${linked}, natural key gives ${match.matchId}.`,
     });
-    return;
+    return null;
   }
+  const schedule = scheduleFacts(o, ctx.isNeutralVenue);
   const outcome = await recordMatchFacts(uow, {
     match,
     facts: {
-      schedule: scheduleFacts(o, ctx.isNeutralVenue),
+      schedule,
       result: o.result && {
         facts: {
           kind: o.result.kind,
@@ -574,4 +635,10 @@ async function applyObservation(
   ctx.anomalies.push(
     ...outcome.notes.map((n) => ({ externalMatchId: o.externalMatchId, ...n })),
   );
+  // A response already used for this match never writes a second version: after a change and a
+  // return to the same bytes, the stored schedule is not the observed one.
+  const current = outcome.scheduleWritten
+    ? schedule
+    : (match.latestSchedule?.facts ?? null);
+  return scheduleChanged(current, schedule) ? null : match.matchId;
 }
