@@ -1,4 +1,7 @@
-import { COMPETITION_CATALOG } from '../../domain/competition/competition-catalog';
+import {
+  COMPETITION_CATALOG,
+  isForecastLeague,
+} from '../../domain/competition/competition-catalog';
 import {
   comparePaired,
   PairedComparison,
@@ -168,9 +171,6 @@ const meanLogLoss = (s: MarketScores): number =>
 const score = (p: MarketProbabilities, r: ContinentalRow): MarketScores =>
   scorePrediction(p, r.homeGoals, r.awayGoals);
 
-const isBigFive = (code: string): boolean =>
-  COMPETITION_CATALOG.find((c) => c.code === code)?.status === 'IN_PIPELINE';
-
 const paired = (
   rows: readonly ContinentalRow[],
   a: (r: ContinentalRow) => number,
@@ -271,7 +271,8 @@ export async function evaluateContinental(deps: {
     const report = (g: Group) =>
       reportGroup(
         rows.filter((r) => {
-          const bigFive = isBigFive(r.homeLeague) && isBigFive(r.awayLeague);
+          const bigFive =
+            isForecastLeague(r.homeLeague) && isForecastLeague(r.awayLeague);
           return g === 'ALL' || bigFive === (g === 'BIG_FIVE');
         }),
         variantKey(selected),

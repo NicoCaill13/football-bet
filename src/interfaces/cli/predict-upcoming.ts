@@ -4,7 +4,9 @@ import { PrismaClient } from '.prisma/engine-client';
 import {
   DEFAULT_PREDICT_UPCOMING_CONFIG,
   predictUpcoming,
+  PredictUpcomingReport,
 } from '../../application/prediction/predict-upcoming';
+import { predictContinentalUpcoming } from '../../application/prediction/predict-continental-upcoming';
 import {
   PrismaBacktestDataSource,
   PrismaPredictionStore,
@@ -17,8 +19,32 @@ import { resourceReport } from './resource-report';
 const USAGE = `Usage: predict-upcoming [--report <file.json>]
 Champion Poisson (half-life 365 days, nu = 0.01, N_eff >= 8) for confirmed fixtures of L1, LL,
 PL, SA and BUN kicking off in the next 8 days, mode PRODUCTION, decision instant = database
-clock. Each prediction goes through the atomic pre-match publication; none is written at or
+clock. Then the continental model for UCL matches between two of these leagues, under its own
+manifest; other UCL matches are skipped with a reason. Each prediction goes through the atomic pre-match publication; none is written at or
 after lockAt. Requires ENGINE_DATABASE_URL (loaded from .env). No network call.`;
+
+function print(report: PredictUpcomingReport): void {
+  console.log(
+    `Manifest ${report.manifestSha256} (${report.runVersion}, ${report.modelVersion}, engine ${report.engineVersion})`,
+  );
+  console.log(
+    `Decision T = ${new Date(report.decisionAt).toISOString()} (database clock), window to ${new Date(report.windowEndAt).toISOString()}`,
+  );
+  console.log(
+    ['comp', 'inWindow', 'published', 'already', 'skipped'].join('  '),
+  );
+  for (const c of report.competitions) {
+    console.log(
+      [
+        c.competitionCode.padEnd(4),
+        String(c.inWindow).padEnd(8),
+        String(c.published).padEnd(9),
+        String(c.alreadyPublished).padEnd(7),
+        JSON.stringify(c.skipped),
+      ].join('  '),
+    );
+  }
+}
 
 async function main(): Promise<void> {
   const started = process.hrtime.bigint();
@@ -37,40 +63,26 @@ async function main(): Promise<void> {
   }
   const prisma = new PrismaClient();
   try {
-    const report = await predictUpcoming({
+    const deps = {
       source: new PrismaBacktestDataSource(prisma),
       predictions: new PrismaPredictionStore(prisma),
       publications: new PrismaPublicationStore(prisma),
       hasher: new Sha256Hasher(),
       engineVersion: gitEngineVersion(),
+    };
+    const report = await predictUpcoming({
+      ...deps,
       config: DEFAULT_PREDICT_UPCOMING_CONFIG,
     });
+    const continental = await predictContinentalUpcoming(deps);
     const resources = resourceReport(started);
-    console.log(
-      `Manifest ${report.manifestSha256} (${report.runVersion}, ${report.modelVersion}, engine ${report.engineVersion})`,
-    );
-    console.log(
-      `Decision T = ${new Date(report.decisionAt).toISOString()} (database clock), window to ${new Date(report.windowEndAt).toISOString()}`,
-    );
-    console.log(
-      ['comp', 'inWindow', 'published', 'already', 'skipped'].join('  '),
-    );
-    for (const c of report.competitions) {
-      console.log(
-        [
-          c.competitionCode.padEnd(4),
-          String(c.inWindow).padEnd(8),
-          String(c.published).padEnd(9),
-          String(c.alreadyPublished).padEnd(7),
-          JSON.stringify(c.skipped),
-        ].join('  '),
-      );
-    }
+    print(report);
+    print(continental);
     console.log(`Resources ${JSON.stringify(resources)}`);
     if (values.report) {
       writeFileSync(
         values.report,
-        `${JSON.stringify({ ...report, resources }, null, 2)}\n`,
+        `${JSON.stringify({ ...report, continental, resources }, null, 2)}\n`,
       );
       console.log(`JSON report written to ${values.report}`);
     }

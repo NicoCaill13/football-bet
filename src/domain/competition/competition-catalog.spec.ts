@@ -24,15 +24,11 @@ describe('COMPETITION_CATALOG', () => {
     ]);
   });
 
-  it('declares the three UEFA competitions outside the Stage 1 pipeline', () => {
+  it('keeps UEL and UECL out of every pipeline', () => {
     const outOfPipeline = COMPETITION_CATALOG.filter(
       (c) => c.status === 'DECLARED_OUT_OF_PIPELINE',
     );
-    expect(outOfPipeline.map((c) => c.code).sort()).toEqual([
-      'UCL',
-      'UECL',
-      'UEL',
-    ]);
+    expect(outOfPipeline.map((c) => c.code).sort()).toEqual(['UECL', 'UEL']);
   });
 
   it('includes the five domestic leagues only in the Stage 1 pipeline', () => {
@@ -65,6 +61,15 @@ describe('COMPETITION_CATALOG', () => {
       );
     },
   );
+
+  it('opens the continental run to UCL alone', () => {
+    const open = (code: string) => () =>
+      assertForecastable([code], 'CONTINENTAL_PIPELINE');
+    expect(open('UCL')).not.toThrow();
+    for (const code of ['UEL', 'UECL', 'PPL', 'DED', 'L1']) {
+      expect(open(code)).toThrow(CompetitionNotForecastableError);
+    }
+  });
 
   it('accepts the five domestic leagues', () => {
     expect(() =>

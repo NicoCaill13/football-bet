@@ -278,3 +278,11 @@ export function upcomingDecision(
   }
   return { ok: true, lockAt: admissible.value.lockAt };
 }
+
+/** Deterministic processing order of targets. */
+export function byKickoff(a: LeagueMatchRecord, b: LeagueMatchRecord): number {
+  return (
+    a.schedule.scheduledKickoffAt - b.schedule.scheduledKickoffAt ||
+    (a.matchId < b.matchId ? -1 : 1)
+  );
+}

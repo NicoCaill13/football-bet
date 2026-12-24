@@ -8,8 +8,10 @@ import {
 } from '../../domain/model/continental-fit';
 import {
   buildLeagueTimeline,
+  byKickoff,
   decisionFor,
   LeagueMatchRecord,
+  LeagueTimeline,
 } from '../../domain/model/information-set';
 import { checkLeagueLinks } from '../../domain/model/league-graph';
 import {
@@ -46,20 +48,15 @@ export interface VariantPrediction {
   readonly dixonColes: MarketProbabilities | null;
 }
 
-export interface ContinentalRow {
+export interface ContinentalRow extends ContinentalForecast {
   readonly matchId: string;
   readonly seasonLabel: string;
   readonly kickoffAt: Instant;
   readonly decisionAt: Instant;
-  readonly homeLeague: string;
-  readonly awayLeague: string;
   readonly homeGoals: number;
   readonly awayGoals: number;
-  readonly trainingMatches: number;
   /** Outcome frequencies of every past continental result known at T. */
   readonly frequencies: MarketProbabilities;
-  /** By variantKey. */
-  readonly variants: Readonly<Record<string, VariantPrediction>>;
 }
 
 export interface ContinentalRun {
@@ -80,31 +77,56 @@ interface Fitted {
   readonly rho: number | null;
 }
 
+/** Forecast of one match at its decision instant; the target result is never read. */
+export interface ContinentalForecast {
+  readonly homeLeague: string;
+  readonly awayLeague: string;
+  readonly trainingMatches: number;
+  /** By variantKey. */
+  readonly variants: Readonly<Record<string, VariantPrediction>>;
+}
+
+export interface ContinentalModel {
+  /** Continental results usable from their effective instant, sorted by it. */
+  readonly results: LeagueTimeline['results'];
+  /** Forecast from what is known at T, or the reason why there is none. */
+  readonly forecast: (
+    record: LeagueMatchRecord,
+    decisionAt: Instant,
+    strengths: NationalStrengths,
+  ) => ContinentalForecast | string;
+}
+
 /**
- * Walk-forward predictions of one continental competition at one horizon. Every training match
- * keeps the national strengths known `trainingHorizonMinutes` before its own kickoff; its result
- * enters only from its availability instant, and never changes a club strength.
+ * Every training match keeps the national strengths known `trainingHorizonMinutes` before its
+ * own kickoff; its result enters only from its availability instant, and never changes a club
+ * strength. `trainingStrengths` rebuilds those past strengths; `mode` admits the results.
  */
-export function runContinental(input: {
+export function buildContinentalModel(input: {
   readonly records: readonly LeagueMatchRecord[];
   readonly mode: AvailabilityMode;
-  readonly strengths: NationalStrengths;
+  readonly trainingStrengths: NationalStrengths;
   readonly leagueCodes: readonly string[];
   readonly minimumLeagueLinks: number;
   readonly trainingHorizonMinutes: number;
-  readonly horizonMinutes: number;
-  readonly targetSeasons: ReadonlySet<string>;
   readonly variants: readonly ContinentalVariant[];
-}): ContinentalRun {
-  const { strengths, mode } = input;
+}): ContinentalModel {
   const leagueIndex = new Map(input.leagueCodes.map((c, i) => [c, i]));
-  const results = buildLeagueTimeline(input.records, mode).results;
+  const results = buildLeagueTimeline(input.records, input.mode).results;
   const training: TrainingRow[] = [];
   for (const { at, record } of results) {
     const t = (record.schedule.scheduledKickoffAt -
       input.trainingHorizonMinutes * MS_PER_MINUTE) as Instant;
-    const home = strengths.at(record.homeTeamId, record.seasonLabel, t);
-    const away = strengths.at(record.awayTeamId, record.seasonLabel, t);
+    const home = input.trainingStrengths.at(
+      record.homeTeamId,
+      record.seasonLabel,
+      t,
+    );
+    const away = input.trainingStrengths.at(
+      record.awayTeamId,
+      record.seasonLabel,
+      t,
+    );
     if (home.ok && away.ok) {
       training.push({ at, record, home: home.value, away: away.value });
     }
@@ -168,28 +190,13 @@ export function runContinental(input: {
     return value;
   };
 
-  const skips: Record<string, Record<string, number>> = {};
-  const rows: ContinentalRow[] = [];
-  const targets = input.records
-    .filter((r) => input.targetSeasons.has(r.seasonLabel))
-    .sort(
-      (a, b) =>
-        a.schedule.scheduledKickoffAt - b.schedule.scheduledKickoffAt ||
-        (a.matchId < b.matchId ? -1 : 1),
-    );
-  for (const record of targets) {
-    const row = predict(record);
-    if (typeof row === 'string') {
-      const season = (skips[record.seasonLabel] ??= {});
-      season[row] = (season[row] ?? 0) + 1;
-    } else rows.push(row);
-  }
-  return { rows, skips };
+  return { results, forecast };
 
-  function predict(record: LeagueMatchRecord): ContinentalRow | string {
-    const decision = decisionFor(record, input.horizonMinutes, mode);
-    if (!decision.ok) return decision.reason;
-    const { decisionAt } = decision;
+  function forecast(
+    record: LeagueMatchRecord,
+    decisionAt: Instant,
+    strengths: NationalStrengths,
+  ): ContinentalForecast | string {
     const home = strengths.at(
       record.homeTeamId,
       record.seasonLabel,
@@ -237,21 +244,66 @@ export function runContinental(input: {
       };
     }
     return {
+      homeLeague: home.value.leagueCode,
+      awayLeague: away.value.leagueCode,
+      trainingMatches: prior.length,
+      variants,
+    };
+  }
+}
+
+/** Walk-forward predictions of one continental competition at one horizon. */
+export function runContinental(input: {
+  readonly records: readonly LeagueMatchRecord[];
+  readonly mode: AvailabilityMode;
+  readonly strengths: NationalStrengths;
+  readonly leagueCodes: readonly string[];
+  readonly minimumLeagueLinks: number;
+  readonly trainingHorizonMinutes: number;
+  readonly horizonMinutes: number;
+  readonly targetSeasons: ReadonlySet<string>;
+  readonly variants: readonly ContinentalVariant[];
+}): ContinentalRun {
+  const { strengths, mode } = input;
+  const model = buildContinentalModel({
+    ...input,
+    trainingStrengths: strengths,
+  });
+  const skips: Record<string, Record<string, number>> = {};
+  const rows: ContinentalRow[] = [];
+  const targets = input.records
+    .filter((r) => input.targetSeasons.has(r.seasonLabel))
+    .sort(byKickoff);
+  const skip = (record: LeagueMatchRecord, reason: string) => {
+    const season = (skips[record.seasonLabel] ??= {});
+    season[reason] = (season[reason] ?? 0) + 1;
+  };
+  for (const record of targets) {
+    const decision = decisionFor(record, input.horizonMinutes, mode);
+    if (!decision.ok) {
+      skip(record, decision.reason);
+      continue;
+    }
+    const { decisionAt } = decision;
+    const forecast = model.forecast(record, decisionAt, strengths);
+    if (typeof forecast === 'string') {
+      skip(record, forecast);
+      continue;
+    }
+    rows.push({
+      ...forecast,
       matchId: record.matchId,
       seasonLabel: record.seasonLabel,
       kickoffAt: record.schedule.scheduledKickoffAt,
       decisionAt,
-      homeLeague: home.value.leagueCode,
-      awayLeague: away.value.leagueCode,
       homeGoals: record.result!.homeGoals,
       awayGoals: record.result!.awayGoals,
-      trainingMatches: prior.length,
       frequencies: outcomeFrequencies(
-        results.filter((r) => r.at <= decisionAt).map((r) => r.record),
+        model.results.filter((r) => r.at <= decisionAt).map((r) => r.record),
       ),
-      variants,
-    };
+    });
   }
+  return { rows, skips };
 }
 
 function outcomeFrequencies(
