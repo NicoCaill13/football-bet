@@ -196,6 +196,8 @@ Retenu : κ = 0,1, demi-vie 730 jours. Les écarts offensifs et défensifs sépa
 
 Contrôles sur le code de l'ouverture : 488 tests unitaires et 58 tests d'intégration passent, typecheck sans erreur, lint à 0 erreur et 95 avertissements.
 
+Ajout après la rédaction initiale : `test/integration/predict-continental.int-spec.ts` exerce le run UCL de bout en bout sur une base de test, avec la configuration livrée et des données synthétiques (publication, second passage sans doublon, `SKIP` d'un match de contexte et d'un club non couvert, refus à `lockAt` et pendant le run). La suite d'intégration passe à 60 tests. Auparavant, ce chemin n'était couvert qu'en unitaire.
+
 **Non livré :**
 
 - **Actualités (RSS, extraction LLM)** : non démarré. Les flux et le fournisseur LLM, avec son coût éventuel, restent à choisir. Une migration sera nécessaire.

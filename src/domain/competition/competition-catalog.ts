@@ -16,7 +16,8 @@ export type CompetitionKind = 'DOMESTIC_LEAGUE' | 'CONTINENTAL_CLUB';
  * source availability. Consumers must skip it and report it as not covered, never fail on it.
  * CONTINENTAL_PIPELINE: forecast only by the continental run, and only between clubs of two
  * IN_PIPELINE leagues (Stage 3 rule, fixed before the 2025-2026 test was read).
- * CONTEXT_ONLY: results stored to estimate club strengths; never forecast nor evaluated.
+ * CONTEXT_ONLY: results stored to estimate club strengths. The league itself is never forecast;
+ * UCL matches involving its clubs are scored as a separate group, never published.
  */
 export type CompetitionStatus =
   | 'IN_PIPELINE'
