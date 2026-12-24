@@ -13,7 +13,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 RUN npm ci
 COPY prisma ./prisma
-RUN npx prisma generate
+RUN npm run prisma:generate && npm run engine:prisma:generate
 COPY . .
 EXPOSE 3000
 CMD ["npm", "run", "start:dev"]
@@ -22,7 +22,7 @@ CMD ["npm", "run", "start:dev"]
 FROM base AS build
 RUN npm ci
 COPY prisma ./prisma
-RUN npx prisma generate
+RUN npm run prisma:generate && npm run engine:prisma:generate
 COPY . .
 RUN npm run build
 
