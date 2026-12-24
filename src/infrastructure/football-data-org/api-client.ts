@@ -120,7 +120,11 @@ export interface HttpResponseLike {
 }
 export type FetchLike = (
   url: string,
-  init: { readonly method: 'GET'; readonly headers: Record<string, string> },
+  init: {
+    readonly method: 'GET';
+    readonly headers: Record<string, string>;
+    readonly signal: AbortSignal;
+  },
 ) => Promise<HttpResponseLike>;
 
 export interface ClientOptions {
@@ -128,11 +132,31 @@ export interface ClientOptions {
   readonly fetch: FetchLike;
   readonly sleep: (ms: number) => Promise<void>;
   readonly now: () => number;
+  /** Uniform in [0, 1): spreads the retries. */
+  readonly random: () => number;
   /** Minimum spacing between calls (free tier: 10 calls per minute). */
   readonly minIntervalMs: number;
 }
 
 export const FREE_TIER_MIN_INTERVAL_MS = 6_500;
+/** Covers the whole exchange, body included. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+export const MAX_RETRIES = 2;
+/** Above the call spacing, otherwise the backoff would have no effect. */
+export const RETRY_BASE_DELAY_MS = 10_000;
+/** The free tier counter resets every minute: a longer announced wait is not trusted. */
+export const MAX_RATE_LIMIT_WAIT_MS = 120_000;
+const DEFAULT_RATE_LIMIT_WAIT_S = 60;
+
+function rateLimitWaitMs(response: HttpResponseLike): number {
+  const header = response.headers.get('X-RequestCounter-Reset');
+  const seconds = Number(header ?? DEFAULT_RATE_LIMIT_WAIT_S);
+  const valid = Number.isFinite(seconds) && seconds >= 0;
+  return Math.min(
+    (valid ? seconds : DEFAULT_RATE_LIMIT_WAIT_S) * 1000,
+    MAX_RATE_LIMIT_WAIT_MS,
+  );
+}
 
 export class FootballDataOrgClient {
   private lastCallAt = -Infinity;
@@ -143,31 +167,55 @@ export class FootballDataOrgClient {
     }
   }
 
-  /** One retry after a 429; a second 429 is returned for the caller to report. */
+  /**
+   * GET requests are safe to repeat. One retry after a 429, and up to MAX_RETRIES after a network
+   * error, a timeout or a 5xx; the last answer or error is then left to the caller to report.
+   */
   async get(request: ApiRequest): Promise<ApiResponse> {
     const url = buildUrl(request);
     assertAllowedUrl(url);
-    for (let attempt = 0; ; attempt += 1) {
-      const wait =
-        this.lastCallAt + this.options.minIntervalMs - this.options.now();
-      if (wait > 0) await this.options.sleep(wait);
-      this.lastCallAt = this.options.now();
-      const response = await this.options.fetch(url.toString(), {
-        method: 'GET',
-        headers: { 'X-Auth-Token': this.options.apiKey },
-      });
-      if (response.status === 429 && attempt === 0) {
-        const reset = Number(
-          response.headers.get('X-RequestCounter-Reset') ?? '60',
-        );
-        await this.options.sleep((Number.isFinite(reset) ? reset : 60) * 1000);
-        continue;
+    let rateLimited = false;
+    let failures = 0;
+    for (;;) {
+      const canRetry = failures < MAX_RETRIES;
+      try {
+        const response = await this.send(url);
+        if (response.status === 429 && !rateLimited) {
+          rateLimited = true;
+          await this.options.sleep(rateLimitWaitMs(response));
+          continue;
+        }
+        if (response.status < 500 || !canRetry) {
+          return {
+            status: response.status,
+            body: new Uint8Array(await response.arrayBuffer()),
+            url: url.pathname + url.search,
+          };
+        }
+      } catch (error) {
+        if (!canRetry) throw error;
       }
-      return {
-        status: response.status,
-        body: new Uint8Array(await response.arrayBuffer()),
-        url: url.pathname + url.search,
-      };
+      await this.options.sleep(this.backoffMs(failures));
+      failures += 1;
     }
+  }
+
+  private async send(url: URL): Promise<HttpResponseLike> {
+    const { apiKey, fetch, minIntervalMs, now, sleep } = this.options;
+    const wait = this.lastCallAt + minIntervalMs - now();
+    if (wait > 0) await sleep(wait);
+    this.lastCallAt = now();
+    return fetch(url.toString(), {
+      method: 'GET',
+      headers: { 'X-Auth-Token': apiKey },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  }
+
+  /** Exponential, plus up to 50 % of jitter. */
+  private backoffMs(failures: number): number {
+    return (
+      RETRY_BASE_DELAY_MS * 2 ** failures * (1 + this.options.random() / 2)
+    );
   }
 }

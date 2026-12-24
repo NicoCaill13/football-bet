@@ -55,6 +55,7 @@ async function main(): Promise<void> {
     fetch: (url, init) => fetch(url, init),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     now: () => Date.now(),
+    random: () => Math.random(),
     minIntervalMs: FREE_TIER_MIN_INTERVAL_MS,
   });
   await withPrisma(async (prisma) => {

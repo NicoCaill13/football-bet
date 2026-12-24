@@ -31,6 +31,7 @@ function client(fetchImpl: jest.Mock) {
       now += ms;
     },
     now: () => now,
+    random: () => 0.5,
     minIntervalMs: 6_500,
   });
   return { c, sleeps };
@@ -111,6 +112,77 @@ describe('football-data.org allowlist (no live endpoint)', () => {
     expect(sleeps).toEqual([6_500, 12_000, 6_500].slice(0, sleeps.length));
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(fetchImpl.mock.calls[0][1].headers['X-Auth-Token']).toBe('test-key');
+  });
+
+  const REQUEST = { kind: 'competition', code: 'FL1' } as const;
+
+  it.each([
+    ['a server error', () => Promise.resolve(response(503))],
+    ['a network error', () => Promise.reject(new Error('ECONNRESET'))],
+    [
+      'a body cut before its end',
+      () =>
+        Promise.resolve({
+          ...response(200),
+          arrayBuffer: () => Promise.reject(new Error('terminated')),
+        }),
+    ],
+  ])('retries after %s, with a growing delay', async (_label, failing) => {
+    const fetchImpl = jest
+      .fn()
+      .mockImplementationOnce(failing)
+      .mockImplementationOnce(failing)
+      .mockResolvedValueOnce(response(200));
+    const { c, sleeps } = client(fetchImpl);
+    expect((await c.get(REQUEST)).status).toBe(200);
+    expect(sleeps).toEqual([12_500, 25_000]);
+  });
+
+  it('gives up after two retries: last status returned, last error thrown', async () => {
+    const unavailable = jest.fn().mockResolvedValue(response(503));
+    expect((await client(unavailable).c.get(REQUEST)).status).toBe(503);
+    expect(unavailable).toHaveBeenCalledTimes(3);
+    const offline = jest.fn().mockRejectedValue(new Error('ENOTFOUND'));
+    await expect(client(offline).c.get(REQUEST)).rejects.toThrow('ENOTFOUND');
+    expect(offline).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not retry a client error, and retries a 429 only once', async () => {
+    const forbidden = jest.fn().mockResolvedValue(response(403));
+    expect((await client(forbidden).c.get(REQUEST)).status).toBe(403);
+    expect(forbidden).toHaveBeenCalledTimes(1);
+    const limited = jest.fn().mockResolvedValue(response(429));
+    expect((await client(limited).c.get(REQUEST)).status).toBe(429);
+    expect(limited).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['86400', 120_000],
+    ['-5', 60_000],
+    ['soon', 60_000],
+    [undefined, 60_000],
+  ])('bounds the wait announced by a 429 (%s)', async (reset, expected) => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(response(429, '{}', reset))
+      .mockResolvedValueOnce(response(200));
+    const { c, sleeps } = client(fetchImpl);
+    await c.get(REQUEST);
+    expect(sleeps).toEqual([expected]);
+  });
+
+  it('gives every attempt its own 30 s timeout', async () => {
+    const timeout = jest.spyOn(AbortSignal, 'timeout');
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(response(500))
+      .mockResolvedValueOnce(response(200));
+    await client(fetchImpl).c.get(REQUEST);
+    expect(timeout.mock.calls).toEqual([[30_000], [30_000]]);
+    const [first, second] = fetchImpl.mock.calls.map(([, init]) => init.signal);
+    expect(first).toBeInstanceOf(AbortSignal);
+    expect(second).not.toBe(first);
+    timeout.mockRestore();
   });
 });
 
