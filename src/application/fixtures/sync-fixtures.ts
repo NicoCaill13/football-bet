@@ -1,12 +1,5 @@
-import { deriveEligibility } from '../../domain/eligibility/eligibility';
 import { FixtureObservation } from '../../domain/fixtures/fixture-observation';
-import {
-  estimateScheduleAvailableAt,
-  nextVersion,
-  resultChanged,
-  ScheduleFacts,
-  scheduleChanged,
-} from '../../domain/history/versioning';
+import { ScheduleFacts } from '../../domain/history/versioning';
 import {
   normalizeName,
   resolveIdentity,
@@ -25,20 +18,18 @@ import {
 } from '../../domain/shared/ids';
 import { CivilDate, Instant } from '../../domain/shared/instant';
 import {
-  estimateResultAvailableAt,
-  TimestampQuality,
-} from '../../domain/temporal/availability';
+  findOrCreateMatch,
+  recordMatchFacts,
+} from '../matches/record-match-facts';
 import { Clock } from '../ports/clock';
 import { FixtureBatch, FixtureSource } from '../ports/fixture-source';
 import {
   CollectionId,
-  fixtureKey,
   HistoryStore,
   HistoryUnitOfWork,
   ReferenceSeed,
   StoredMatchState,
 } from '../ports/history-store';
-import { REGULAR_SEASON_STAGE } from '../history/history-reference';
 import { COMPETITION_CATALOG } from '../../domain/competition/competition-catalog';
 import {
   findSeasonFormat,
@@ -513,28 +504,13 @@ async function applyObservation(
     anomalies: SyncBatchReport['anomalies'][number][];
   },
 ): Promise<void> {
-  const key = fixtureKey(ctx.home, ctx.away);
-  let match = ctx.state.get(key);
-  if (!match) {
-    const matchId = await uow.createMatch({
-      seasonId: ctx.seasonId,
-      stageCode: o.stageCode,
-      homeTeamId: ctx.home,
-      awayTeamId: ctx.away,
-    });
-    ctx.counters.matchesCreated += 1;
-    match = {
-      matchId,
-      latestSchedule: null,
-      latestResult: null,
-      latestEligibility: null,
-      scheduleArtifacts: new Set(),
-      resultArtifacts: new Set(),
-      latestPrices: new Map(),
-      snapshotArtifactKeys: new Set(),
-    };
-    ctx.state.set(key, match);
-  }
+  const { match, created } = await findOrCreateMatch(uow, ctx.state, {
+    seasonId: ctx.seasonId,
+    stageCode: o.stageCode,
+    homeTeamId: ctx.home,
+    awayTeamId: ctx.away,
+  });
+  if (created) ctx.counters.matchesCreated += 1;
   const linked = await uow.linkMatch({
     providerId: ctx.providerId,
     externalId: o.externalMatchId,
@@ -549,106 +525,31 @@ async function applyObservation(
     });
     return;
   }
-  const facts = scheduleFacts(o, ctx.isNeutralVenue);
-  if (
-    !match.scheduleArtifacts.has(ctx.artifactId) &&
-    scheduleChanged(match.latestSchedule?.facts ?? null, facts)
-  ) {
-    const previous = match.latestSchedule?.facts;
-    if (
-      previous &&
-      previous.kickoffPrecision === 'EXACT_TIME' &&
-      previous.scheduledKickoffAt !== facts.scheduledKickoffAt
-    ) {
-      ctx.counters.kickoffChanges += 1;
-    }
-    const estimated =
-      ctx.availability === 'RECONSTRUCTED' && match.latestSchedule === null;
-    await uow.insertScheduleVersion({
-      matchId: match.matchId,
-      version: nextVersion(match.latestSchedule?.version ?? null),
-      facts,
-      availableAt: estimated
-        ? estimateScheduleAvailableAt(facts.scheduledKickoffAt)
-        : ctx.collectedAt,
-      availabilityQuality: estimated ? 'ESTIMATED' : 'OBSERVED',
-      sourceArtifactId: ctx.artifactId,
-    });
-    ctx.counters.scheduleVersions += 1;
-  }
-  if (!o.result || match.resultArtifacts.has(ctx.artifactId)) return;
-  const resultFacts = {
-    kind: o.result.kind,
-    homeGoals: o.result.homeGoals,
-    awayGoals: o.result.awayGoals,
-  };
-  if (!resultChanged(match.latestResult?.facts ?? null, resultFacts)) return;
-  if (match.latestResult) {
-    ctx.counters.resultCorrections += 1;
-    ctx.anomalies.push({
-      externalMatchId: o.externalMatchId,
-      code: 'RESULT_DIFFERS_FROM_STORED',
-      detail: `${match.latestResult.facts.homeGoals}-${match.latestResult.facts.awayGoals} -> ${resultFacts.homeGoals}-${resultFacts.awayGoals}`,
-    });
-  }
-  const availability = resultAvailability(
-    o,
-    ctx.availability === 'RECONSTRUCTED' && match.latestResult === null,
-    ctx.collectedAt,
+  const outcome = await recordMatchFacts(uow, {
+    match,
+    facts: {
+      schedule: scheduleFacts(o, ctx.isNeutralVenue),
+      result: o.result && {
+        facts: {
+          kind: o.result.kind,
+          homeGoals: o.result.homeGoals,
+          awayGoals: o.result.awayGoals,
+        },
+        wentBeyondRegulation: o.result.wentBeyondRegulation,
+      },
+    },
+    artifactId: ctx.artifactId,
+    collectedAt: ctx.collectedAt,
+    reconstructed: ctx.availability === 'RECONSTRUCTED',
+  });
+  const c = ctx.counters;
+  if (outcome.scheduleWritten) c.scheduleVersions += 1;
+  if (outcome.kickoffChanged) c.kickoffChanges += 1;
+  if (outcome.resultWritten) c.resultVersions += 1;
+  if (outcome.resultWritten === 'ESTIMATED') c.estimatedResultVersions += 1;
+  if (outcome.resultCorrected) c.resultCorrections += 1;
+  if (outcome.eligibilityWritten) c.eligibilityVersions += 1;
+  ctx.anomalies.push(
+    ...outcome.notes.map((n) => ({ externalMatchId: o.externalMatchId, ...n })),
   );
-  const resultVersionId = await uow.insertResultVersion({
-    matchId: match.matchId,
-    version: nextVersion(match.latestResult?.version ?? null),
-    facts: resultFacts,
-    resultAvailableAt: availability.availableAt,
-    resultAvailabilityQuality: availability.quality,
-    sourceArtifactId: ctx.artifactId,
-  });
-  ctx.counters.resultVersions += 1;
-  if (availability.quality === 'ESTIMATED') {
-    ctx.counters.estimatedResultVersions += 1;
-  }
-  if (match.latestEligibility?.decidedBy === 'MANUAL') {
-    ctx.anomalies.push({
-      externalMatchId: o.externalMatchId,
-      code: 'MANUAL_ELIGIBILITY_KEPT',
-      detail: 'Result changed; manual eligibility decision left untouched.',
-    });
-    return;
-  }
-  await uow.insertEligibilityVersion({
-    matchId: match.matchId,
-    version: nextVersion(match.latestEligibility?.version ?? null),
-    resultVersionId,
-    decision: deriveEligibility({
-      resultKind: resultFacts.kind,
-      replacedByReplay: false,
-    }),
-  });
-  ctx.counters.eligibilityVersions += 1;
 }
-
-/** Kickoff + 150 min for a reconstructed 90-minute match (spec 2); collection otherwise. */
-function resultAvailability(
-  o: FixtureObservation,
-  reconstruct: boolean,
-  collectedAt: Instant,
-): { readonly availableAt: Instant; readonly quality: TimestampQuality } {
-  if (reconstruct && o.result && !o.result.wentBeyondRegulation) {
-    const estimate = estimateResultAvailableAt(
-      o.kickoff,
-      o.result.kind,
-      o.status,
-    );
-    if (estimate.ok) {
-      return {
-        availableAt: estimate.value.availableAt,
-        quality: estimate.value.availabilityQuality,
-      };
-    }
-  }
-  return { availableAt: collectedAt, quality: 'OBSERVED' };
-}
-
-/** Re-export for the CLI default stage of national leagues. */
-export { REGULAR_SEASON_STAGE };

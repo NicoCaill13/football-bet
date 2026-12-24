@@ -1,15 +1,6 @@
-import { deriveEligibility } from '../../domain/eligibility/eligibility';
 import { HistoryRow } from '../../domain/history/history-row';
 import { resolveFileSeason, SeasonLabel } from '../../domain/history/season';
-import {
-  estimateScheduleAvailableAt,
-  nextVersion,
-  pricesChanged,
-  resultChanged,
-  ResultFacts,
-  scheduleChanged,
-  ScheduleFacts,
-} from '../../domain/history/versioning';
+import { pricesChanged, ScheduleFacts } from '../../domain/history/versioning';
 import {
   normalizeName,
   resolveIdentity,
@@ -21,7 +12,10 @@ import {
   TeamId,
 } from '../../domain/shared/ids';
 import { CivilDate, Instant } from '../../domain/shared/instant';
-import { estimateResultAvailableAt } from '../../domain/temporal/availability';
+import {
+  findOrCreateMatch,
+  recordMatchFacts,
+} from '../matches/record-match-facts';
 import { Clock } from '../ports/clock';
 import {
   HistoricalDataSource,
@@ -269,19 +263,21 @@ async function importFile(
       continue;
     }
     seenFixtures.add(key);
-    let match = state.get(key);
-    if (match === undefined) {
-      const matchId = await uow.createMatch({
-        seasonId,
-        stageCode: REGULAR_SEASON_STAGE,
-        homeTeamId: home,
-        awayTeamId: away,
-      });
-      counters.matchesCreated += 1;
-      match = emptyState(matchId);
-      state.set(key, match);
-    }
-    await importRow(uow, row, match, artifactId, counters, anomalies);
+    const { match, created } = await findOrCreateMatch(uow, state, {
+      seasonId,
+      stageCode: REGULAR_SEASON_STAGE,
+      homeTeamId: home,
+      awayTeamId: away,
+    });
+    if (created) counters.matchesCreated += 1;
+    await importRow(
+      uow,
+      row,
+      match,
+      { artifactId, collectedAt },
+      counters,
+      anomalies,
+    );
     counters.rowsImported += 1;
   }
 
@@ -340,101 +336,43 @@ async function resolveTeams(
   return resolved;
 }
 
-function emptyState(matchId: StoredMatchState['matchId']): StoredMatchState {
-  return {
-    matchId,
-    latestSchedule: null,
-    latestResult: null,
-    latestEligibility: null,
-    scheduleArtifacts: new Set(),
-    resultArtifacts: new Set(),
-    latestPrices: new Map(),
-    snapshotArtifactKeys: new Set(),
-  };
-}
-
 async function importRow(
   uow: HistoryUnitOfWork,
   row: HistoryRow,
   match: StoredMatchState,
-  artifactId: ArtifactId,
+  source: { readonly artifactId: ArtifactId; readonly collectedAt: Instant },
   counters: Counters,
   anomalies: { line: number; code: string; detail: string }[],
 ): Promise<void> {
-  const schedule = HISTORY_SCHEDULE(row);
-  if (
-    !match.scheduleArtifacts.has(artifactId) &&
-    scheduleChanged(match.latestSchedule?.facts ?? null, schedule)
-  ) {
-    await uow.insertScheduleVersion({
-      matchId: match.matchId,
-      version: nextVersion(match.latestSchedule?.version ?? null),
-      facts: schedule,
-      availableAt: estimateScheduleAvailableAt(schedule.scheduledKickoffAt),
-      availabilityQuality: 'ESTIMATED',
-      sourceArtifactId: artifactId,
+  const { artifactId, collectedAt } = source;
+  if (row.score === null && match.latestResult !== null) {
+    anomalies.push({
+      line: row.line,
+      code: 'RESULT_REMOVED',
+      detail: 'Score absent while a result is stored; nothing written.',
     });
-    counters.scheduleVersions += 1;
   }
-
-  if (row.score === null) {
-    if (match.latestResult !== null) {
-      anomalies.push({
-        line: row.line,
-        code: 'RESULT_REMOVED',
-        detail: 'Score absent while a result is stored; nothing written.',
-      });
-    }
-  } else if (!match.resultArtifacts.has(artifactId)) {
-    const facts: ResultFacts = {
-      kind: 'REGULATION_FINAL',
-      homeGoals: row.score.home,
-      awayGoals: row.score.away,
-    };
-    if (resultChanged(match.latestResult?.facts ?? null, facts)) {
-      const availability = estimateResultAvailableAt(
-        row.kickoff,
-        facts.kind,
-        schedule.status,
-      );
-      if (!availability.ok) {
-        anomalies.push({
-          line: row.line,
-          code: availability.error,
-          detail: '',
-        });
-      } else {
-        const resultVersionId = await uow.insertResultVersion({
-          matchId: match.matchId,
-          version: nextVersion(match.latestResult?.version ?? null),
-          facts,
-          resultAvailableAt: availability.value.availableAt,
-          resultAvailabilityQuality: 'ESTIMATED',
-          sourceArtifactId: artifactId,
-        });
-        counters.resultVersions += 1;
-        if (match.latestEligibility?.decidedBy === 'MANUAL') {
-          anomalies.push({
-            line: row.line,
-            code: 'MANUAL_ELIGIBILITY_KEPT',
-            detail:
-              'Result changed; manual eligibility decision left untouched.',
-          });
-        } else {
-          await uow.insertEligibilityVersion({
-            matchId: match.matchId,
-            version: nextVersion(match.latestEligibility?.version ?? null),
-            resultVersionId,
-            decision: deriveEligibility({
-              resultKind: facts.kind,
-              replacedByReplay: false,
-            }),
-          });
-          counters.eligibilityVersions += 1;
-        }
-      }
-    }
-  }
+  const outcome = await recordMatchFacts(uow, {
+    match,
+    facts: {
+      schedule: HISTORY_SCHEDULE(row),
+      result: row.score && {
+        facts: {
+          kind: 'REGULATION_FINAL',
+          homeGoals: row.score.home,
+          awayGoals: row.score.away,
+        },
+        wentBeyondRegulation: false,
+      },
+    },
+    artifactId,
+    collectedAt,
+    reconstructed: true,
+  });
+  if (outcome.scheduleWritten) counters.scheduleVersions += 1;
+  if (outcome.resultWritten) counters.resultVersions += 1;
+  if (outcome.eligibilityWritten) counters.eligibilityVersions += 1;
+  anomalies.push(...outcome.notes.map((n) => ({ line: row.line, ...n })));
 
   for (const odds of row.odds) {
     const key = snapshotKey(odds.operator, odds.market, odds.phase);

@@ -211,6 +211,17 @@ describe('history import (integration, synthetic fixtures)', () => {
       where: { version: 2 },
     });
     expect(changed.map((r) => [r.homeGoals, r.awayGoals])).toEqual([[2, 1]]);
+    // A correction is known from the import that brought it, never backdated to the match.
+    const artifact = await prisma.sourceArtifact.findUniqueOrThrow({
+      where: { id: changed[0].sourceArtifactId },
+    });
+    expect([
+      changed[0].resultAvailabilityQuality,
+      changed[0].resultAvailableAt,
+    ]).toEqual(['OBSERVED', artifact.collectedAt]);
+    expect(f1920.anomalies.map((a) => a.code)).toContain(
+      'RESULT_DIFFERS_FROM_STORED',
+    );
     const queued = await prisma.identityResolutionQueue.findMany({
       where: { status: 'PENDING' },
     });
