@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Hasher } from '../../application/ports/backtest-store';
+import { Hasher } from '../../application/ports/hasher';
 
 export class Sha256Hasher implements Hasher {
   sha256(text: string): string {

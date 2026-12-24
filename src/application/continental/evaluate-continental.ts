@@ -20,11 +20,9 @@ import { MarketProbabilities } from '../../domain/model/score-matrix';
 import { canonicalJson } from '../../domain/shared/canonical-json';
 import { runElo } from '../comparison/elo-model';
 import { datasetFingerprint } from '../manifests/manifest-builder';
-import {
-  BacktestDataSource,
-  Hasher,
-  MatchResultProbabilities,
-} from '../ports/backtest-store';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataSource } from '../ports/league-data-source';
+import { MatchResultProbabilities } from '../ports/prediction-store';
 import {
   ContinentalRow,
   ContinentalRun,
@@ -166,7 +164,7 @@ const paired = (
   );
 
 export async function evaluateContinental(deps: {
-  readonly source: BacktestDataSource;
+  readonly source: LeagueDataSource;
   readonly hasher: Hasher;
   readonly engineVersion: string;
   readonly phase: EvaluationPhase;

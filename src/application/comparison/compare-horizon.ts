@@ -4,7 +4,7 @@ import {
   horizonLabel,
   predictionRecorder,
 } from '../forecast/prediction-records';
-import { PredictionModel, PredictionRecord } from '../ports/backtest-store';
+import { PredictionModel, PredictionRecord } from '../ports/prediction-store';
 import { COMPARISON_MODE, ComparisonConfig } from './comparison-config';
 import {
   HorizonComparison,

@@ -1,7 +1,7 @@
 import { DEFAULT_BOOTSTRAP_CRITERION } from '../../domain/bootstrap/temporal-bootstrap';
 import { LeagueMatchRecord } from '../../domain/model/information-set';
 import { instantFromEpochMs } from '../../domain/shared/instant';
-import { LeagueDataset } from '../ports/backtest-store';
+import { LeagueDataset } from '../ports/league-data-source';
 import {
   FrozenChoices,
   prepareBootstrap,

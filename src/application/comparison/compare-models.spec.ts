@@ -1,17 +1,15 @@
 import { createHash } from 'node:crypto';
 import { LeagueMatchRecord } from '../../domain/model/information-set';
 import { Instant, instantFromEpochMs } from '../../domain/shared/instant';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataSource, LeagueDataset } from '../ports/league-data-source';
+import { MarketDataSource, MarketQuote } from '../ports/market-data-source';
 import {
-  BacktestDataSource,
-  Hasher,
-  LeagueDataset,
   ManifestRecord,
-  MarketDataSource,
-  MarketQuote,
   PredictionModel,
   PredictionRecord,
   PredictionStore,
-} from '../ports/backtest-store';
+} from '../ports/prediction-store';
 import { compareModels } from './compare-models';
 import { ComparisonConfig } from './comparison-config';
 import { runElo } from './elo-model';
@@ -85,7 +83,7 @@ function syntheticLeague(): LeagueMatchRecord[] {
   return records;
 }
 
-class FakeSource implements BacktestDataSource {
+class FakeSource implements LeagueDataSource {
   constructor(private readonly records: LeagueMatchRecord[]) {}
   async loadLeague(competitionCode: string): Promise<LeagueDataset> {
     return {

@@ -7,13 +7,10 @@ import {
 } from '../../domain/model/information-set';
 import { canonicalJson } from '../../domain/shared/canonical-json';
 import { datasetFingerprint } from '../manifests/manifest-builder';
-import {
-  BacktestDataSource,
-  Hasher,
-  MarketDataSource,
-  PredictionModel,
-  PredictionStore,
-} from '../ports/backtest-store';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataSource } from '../ports/league-data-source';
+import { MarketDataSource } from '../ports/market-data-source';
+import { PredictionModel, PredictionStore } from '../ports/prediction-store';
 import { ARCHIVED_MODELS, archiveComparison } from './archive-comparison';
 import {
   compareHorizon,
@@ -38,7 +35,7 @@ import { selectConfigurations } from './select-configurations';
  * time: no substitution between operators or phases. CLV stays null.
  */
 export async function compareModels(deps: {
-  readonly source: BacktestDataSource;
+  readonly source: LeagueDataSource;
   readonly markets: MarketDataSource;
   readonly store: PredictionStore;
   readonly hasher: Hasher;
@@ -112,7 +109,7 @@ export async function compareModels(deps: {
 
 async function loadLeagues(
   deps: {
-    readonly source: BacktestDataSource;
+    readonly source: LeagueDataSource;
     readonly markets: MarketDataSource;
   },
   config: ComparisonConfig,

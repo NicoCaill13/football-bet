@@ -1,14 +1,13 @@
 import { createHash } from 'node:crypto';
 import { LeagueMatchRecord } from '../../domain/model/information-set';
 import { Instant, instantFromEpochMs } from '../../domain/shared/instant';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataSource, LeagueDataset } from '../ports/league-data-source';
 import {
-  BacktestDataSource,
-  Hasher,
-  LeagueDataset,
   ManifestRecord,
   PredictionRecord,
   PredictionStore,
-} from '../ports/backtest-store';
+} from '../ports/prediction-store';
 import {
   DEFAULT_POISSON_BACKTEST_CONFIG,
   runPoissonBacktest,
@@ -64,7 +63,7 @@ function syntheticLeague(): LeagueMatchRecord[] {
   return records;
 }
 
-class FakeSource implements BacktestDataSource {
+class FakeSource implements LeagueDataSource {
   constructor(private readonly records: LeagueMatchRecord[]) {}
   async loadLeague(competitionCode: string): Promise<LeagueDataset> {
     return {

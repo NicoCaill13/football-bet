@@ -1,6 +1,7 @@
 import { EloConfig } from '../../domain/model/elo';
 import { LeagueTimeline } from '../../domain/model/information-set';
-import { LeagueDataset, MarketQuote } from '../ports/backtest-store';
+import { LeagueDataset } from '../ports/league-data-source';
+import { MarketQuote } from '../ports/market-data-source';
 import { ComparisonConfig } from './comparison-config';
 import {
   DualTemporalRow,

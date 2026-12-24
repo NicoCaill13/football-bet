@@ -9,7 +9,7 @@ import {
   scoreBinary,
   scoreMatchResult,
 } from '../../domain/model/metrics';
-import { MarketQuote } from '../ports/backtest-store';
+import { MarketQuote } from '../ports/market-data-source';
 import { MarketReferenceLine } from './comparison-report';
 import { mean } from './model-scores';
 import { ComparedModel, PerimeterMatch } from './test-perimeter';

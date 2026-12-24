@@ -2,7 +2,9 @@ import {
   canonicalJson,
   NUMBER_CONVENTION,
 } from '../../domain/shared/canonical-json';
-import { Hasher, LeagueDataset, ManifestRecord } from '../ports/backtest-store';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataset } from '../ports/league-data-source';
+import { ManifestRecord } from '../ports/prediction-store';
 
 /** Fingerprint of exactly what was read: version entries and source artifacts per league. */
 export function datasetFingerprint(

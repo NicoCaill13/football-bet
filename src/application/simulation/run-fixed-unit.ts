@@ -11,7 +11,7 @@ import {
   Selection,
 } from '../../domain/selection/fixed-unit';
 import { CAPTURED_OUTCOMES, ExclusionCause } from '../bootstrap/run-bootstrap';
-import { MarketQuote } from '../ports/backtest-store';
+import { MarketQuote } from '../ports/market-data-source';
 
 export interface SimulationEntry {
   readonly matchId: string;
