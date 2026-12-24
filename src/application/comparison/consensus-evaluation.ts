@@ -183,6 +183,29 @@ interface FittedPool {
   readonly calibration: readonly number[];
 }
 
+/** Market forecast of one variant on one test match, with its score. */
+interface ScoredForecast {
+  readonly p: readonly number[];
+  readonly logLoss: number;
+  readonly brier: number;
+}
+
+interface ScoredRow {
+  readonly row: ConsensusRow;
+  readonly variants: Partial<Record<ConsensusVariant, ScoredForecast>>;
+}
+
+type FittedPools = Partial<Record<ConsensusKind, FittedPool>>;
+
+const VARIANTS: readonly ConsensusVariant[] = [
+  'POISSON',
+  'MARKET',
+  'INDEPENDENT',
+  'INDEPENDENT_CALIBRATED',
+  'CONSENSUS',
+  'CONSENSUS_CALIBRATED',
+];
+
 /**
  * Consensus with weights learned on the validation seasons only (spec 9, point 3) and output
  * calibration after mixing (spec 9.1), per market and per set of models, also on validation
@@ -196,264 +219,26 @@ export function evaluateConsensus(rows: readonly ConsensusRow[]): {
 } {
   const validation = rows.filter((r) => r.split === 'VALIDATION');
   const test = rows.filter((r) => r.split === 'TEST');
-  const markets: ConsensusMarketReport[] = [];
-  const final = new Map<
-    string,
-    Partial<Record<ConsensusMarket, Partial<Record<ConsensusKind, number[]>>>>
-  >();
-  const put = (
-    id: string,
-    m: ConsensusMarket,
-    k: ConsensusKind,
-    p: number[],
-  ) => {
-    const e = final.get(id) ?? {};
-    e[m] = { ...(e[m] ?? {}), [k]: p };
-    final.set(id, e);
-  };
-
-  for (const market of ['MATCH_RESULT', 'OVER_UNDER_2_5', 'BTTS'] as const) {
-    const fits: ConsensusFitReport[] = [];
-    const pools = new Map<ConsensusKind, FittedPool>();
-    for (const kind of ['INDEPENDENT', 'CONSENSUS'] as const) {
-      const sources = SOURCES[market][kind];
-      if (sources.length === 0) {
-        fits.push({
-          kind,
-          sources,
-          validationCount: 0,
-          weights: null,
-          calibration: null,
-          error: 'NO_MARKET_ODDS',
-        });
-        continue;
-      }
-      const obs = validation.flatMap((r) => {
-        const probabilities = sources.map((s) => vector(r, market, s));
-        return probabilities.every((p) => p !== null)
-          ? [
-              {
-                probabilities: probabilities as number[][],
-                outcome: outcomeOf(r, market),
-              },
-            ]
-          : [];
-      });
-      const w = fitSimplexWeights(obs);
-      if (!w.ok) {
-        fits.push({
-          kind,
-          sources,
-          validationCount: obs.length,
-          weights: null,
-          calibration: null,
-          error: `WEIGHTS_${w.error}`,
-        });
-        continue;
-      }
-      const c = fitOutputCalibration(
-        obs.map((o) => ({
-          probabilities: mixProbabilities(o.probabilities, w.value.weights),
-          outcome: o.outcome,
-        })),
-      );
-      if (!c.ok) {
-        fits.push({
-          kind,
-          sources,
-          validationCount: obs.length,
-          weights: null,
-          calibration: null,
-          error: `CALIBRATION_${c.error}`,
-        });
-        continue;
-      }
-      pools.set(kind, {
-        sources,
-        weights: w.value.weights,
-        calibration: c.value.parameters,
-      });
-      fits.push({
-        kind,
-        sources,
-        validationCount: obs.length,
-        weights: Object.fromEntries(
-          sources.map((s, i) => [s, w.value.weights[i]]),
-        ),
-        calibration: c.value.parameters,
-        error: null,
-      });
-    }
-
-    // Test: per row, every available variant.
-    type Scored = Partial<
-      Record<ConsensusVariant, { p: number[]; logLoss: number; brier: number }>
-    >;
-    const scored = new Map<string, Scored>();
-    for (const r of test) {
-      const s: Scored = {};
-      const add = (v: ConsensusVariant, p: number[]) => {
-        s[v] = { p, ...score(p, r, market) };
-      };
-      add('POISSON', [...vector(r, market, 'POISSON')!]);
-      const m = vector(r, market, 'MARKET');
-      if (m) add('MARKET', [...m]);
-      for (const [kind, raw, cal] of [
-        ['INDEPENDENT', 'INDEPENDENT', 'INDEPENDENT_CALIBRATED'],
-        ['CONSENSUS', 'CONSENSUS', 'CONSENSUS_CALIBRATED'],
-      ] as const) {
-        const pool = pools.get(kind);
-        if (!pool) continue;
-        const probs = pool.sources.map((src) => vector(r, market, src));
-        if (probs.some((p) => p === null)) continue;
-        const mixed = mixProbabilities(probs as number[][], pool.weights);
-        const calibrated = applyCalibration(mixed, pool.calibration);
-        add(raw, mixed);
-        add(cal, calibrated);
-        put(r.id, market, kind, calibrated);
-      }
-      scored.set(r.id, s);
-    }
-    const variants: ConsensusVariant[] = [
-      'POISSON',
-      'MARKET',
-      'INDEPENDENT',
-      'INDEPENDENT_CALIBRATED',
-      'CONSENSUS',
-      'CONSENSUS_CALIBRATED',
-    ];
-    const independentIds = test
-      .filter((r) => scored.get(r.id)!.INDEPENDENT_CALIBRATED)
-      .map((r) => r.id);
-    // The with-market subset never depends on the independent fit (each kind can SKIP alone).
-    const withMarketIds = test
-      .map((r) => r.id)
-      .filter(
-        (id) => scored.get(id)!.CONSENSUS_CALIBRATED && scored.get(id)!.MARKET,
-      );
-    const withMarket = new Set(withMarketIds);
-    const independent = new Set(independentIds);
-    const testIds = test.map((r) => r.id);
-    const idsFor = (v: ConsensusVariant, ids: readonly string[]) =>
-      v === 'MARKET' || v.startsWith('CONSENSUS')
-        ? ids.filter((id) => withMarket.has(id))
-        : v.startsWith('INDEPENDENT')
-          ? ids.filter((id) => independent.has(id))
-          : ids;
-    const summarizeOn = (ids: readonly string[]) =>
-      Object.fromEntries(
-        variants
-          .map((v) => [v, idsFor(v, ids)] as const)
-          .filter(([, vIds]) => vIds.length > 0)
-          .map(([v, vIds]) => [
-            v,
-            summarize(vIds.map((id) => scored.get(id)![v]!)),
-          ]),
-      );
-    const rowById = new Map(test.map((r) => [r.id, r]));
-    const competitions = [...new Set(test.map((r) => r.competition))].sort();
-    const pairedOn = (
-      a: ConsensusVariant,
-      b: ConsensusVariant,
-      ids: readonly string[],
-    ) =>
-      comparePaired(
-        ids.map((id) => ({
-          block: rowById.get(id)!.block,
-          lossA: scored.get(id)![a]!.logLoss,
-          lossB: scored.get(id)![b]!.logLoss,
-        })),
-      );
-    const paired: Record<string, PairedComparison> = {
-      'INDEPENDENT_CALIBRATED-POISSON': pairedOn(
-        'INDEPENDENT_CALIBRATED',
-        'POISSON',
-        independentIds,
-      ),
-      'INDEPENDENT_CALIBRATED-INDEPENDENT': pairedOn(
-        'INDEPENDENT_CALIBRATED',
-        'INDEPENDENT',
-        independentIds,
-      ),
+  const evaluate = (market: ConsensusMarket) => {
+    const independent = fitPool(validation, market, 'INDEPENDENT');
+    const consensus = fitPool(validation, market, 'CONSENSUS');
+    const pools: FittedPools = {
+      INDEPENDENT: independent.pool,
+      CONSENSUS: consensus.pool,
     };
-    if (withMarketIds.length > 0) {
-      paired['CONSENSUS_CALIBRATED-POISSON'] = pairedOn(
-        'CONSENSUS_CALIBRATED',
-        'POISSON',
-        withMarketIds,
-      );
-      paired['CONSENSUS_CALIBRATED-MARKET'] = pairedOn(
-        'CONSENSUS_CALIBRATED',
-        'MARKET',
-        withMarketIds,
-      );
-      paired['INDEPENDENT_CALIBRATED-MARKET'] = pairedOn(
-        'INDEPENDENT_CALIBRATED',
-        'MARKET',
-        withMarketIds.filter((id) => independent.has(id)),
-      );
-    }
-    const reliability: Partial<Record<ConsensusVariant, ReliabilityBin[]>> = {};
-    const ece: Partial<Record<ConsensusVariant, number | null>> = {};
-    for (const v of variants) {
-      const vIds = idsFor(v, testIds);
-      if (vIds.length === 0) continue;
-      const curve = reliabilityCurve(
-        vIds.map((id) => ({
-          probabilities: scored.get(id)![v]!.p,
-          outcome: outcomeOf(rowById.get(id)!, market),
-        })),
-      );
-      reliability[v] = curve;
-      ece[v] = expectedCalibrationError(curve);
-    }
-    markets.push({
-      market,
-      fits,
-      testCount: {
-        independent: independentIds.length,
-        withMarket: withMarketIds.length,
-      },
-      overall: summarizeOn(testIds),
-      byCompetition: Object.fromEntries(
-        competitions.map((c) => [
-          c,
-          summarizeOn(
-            testIds.filter((id) => rowById.get(id)!.competition === c),
-          ),
-        ]),
-      ),
-      paired,
-      expectedCalibrationError: ece,
-      reliability,
-    });
-  }
-
-  const predictions = new Map<string, ConsensusPrediction>();
-  for (const [id, e] of final) {
-    const mr = e.MATCH_RESULT;
-    const ou = e.OVER_UNDER_2_5;
-    const bt = e.BTTS?.INDEPENDENT;
-    const build = (
-      m: number[] | undefined,
-      o: number[] | undefined,
-    ): MarketProbabilities | null =>
-      m && o && bt
-        ? {
-            homeWin: m[0],
-            draw: m[1],
-            awayWin: m[2],
-            over25: o[0],
-            under25: o[1],
-            bttsYes: bt[0],
-            bttsNo: bt[1],
-          }
-        : null;
-    predictions.set(id, {
-      independent: build(mr?.INDEPENDENT, ou?.INDEPENDENT),
-      consensus: build(mr?.CONSENSUS, ou?.CONSENSUS),
-    });
-  }
+    const scored = test.map((row) => scoreVariants(row, market, pools));
+    const fits = [independent.report, consensus.report];
+    return { scored, report: marketReport(market, fits, scored) };
+  };
+  const matchResult = evaluate('MATCH_RESULT');
+  const overUnder = evaluate('OVER_UNDER_2_5');
+  const btts = evaluate('BTTS');
+  const predictions = finalPredictions(
+    matchResult.scored,
+    overUnder.scored,
+    btts.scored,
+  );
+  const markets = [matchResult.report, overUnder.report, btts.report];
   return {
     report: {
       version: CONSENSUS_VERSION,
@@ -469,4 +254,218 @@ export function evaluateConsensus(rows: readonly ConsensusRow[]): {
     },
     predictions,
   };
+}
+
+/** Weights then output calibration of one set of sources, on the validation rows. */
+function fitPool(
+  validation: readonly ConsensusRow[],
+  market: ConsensusMarket,
+  kind: ConsensusKind,
+): { readonly report: ConsensusFitReport; readonly pool?: FittedPool } {
+  const sources = SOURCES[market][kind];
+  const failed = (error: string, validationCount: number) => ({
+    report: {
+      kind,
+      sources,
+      validationCount,
+      weights: null,
+      calibration: null,
+      error,
+    },
+  });
+  if (sources.length === 0) return failed('NO_MARKET_ODDS', 0);
+  const observations = validation.flatMap((row) => {
+    const probabilities = sourceVectors(row, market, sources);
+    return probabilities
+      ? [{ probabilities, outcome: outcomeOf(row, market) }]
+      : [];
+  });
+  const count = observations.length;
+  const fitted = fitSimplexWeights(observations);
+  if (!fitted.ok) return failed(`WEIGHTS_${fitted.error}`, count);
+  const { weights } = fitted.value;
+  const calibrated = fitOutputCalibration(
+    observations.map((o) => ({
+      probabilities: mixProbabilities(o.probabilities, weights),
+      outcome: o.outcome,
+    })),
+  );
+  if (!calibrated.ok) return failed(`CALIBRATION_${calibrated.error}`, count);
+  const calibration = calibrated.value.parameters;
+  return {
+    pool: { sources, weights, calibration },
+    report: {
+      kind,
+      sources,
+      validationCount: count,
+      weights: Object.fromEntries(sources.map((s, i) => [s, weights[i]])),
+      calibration,
+      error: null,
+    },
+  };
+}
+
+/** Probabilities of every source, or null as soon as one is missing. */
+function sourceVectors(
+  row: ConsensusRow,
+  market: ConsensusMarket,
+  sources: readonly Source[],
+): number[][] | null {
+  const vectors = sources.map((source) => vector(row, market, source));
+  return vectors.some((v) => v === null) ? null : (vectors as number[][]);
+}
+
+/** Every variant available for one test match. */
+function scoreVariants(
+  row: ConsensusRow,
+  market: ConsensusMarket,
+  pools: FittedPools,
+): ScoredRow {
+  const variants: ScoredRow['variants'] = {};
+  const add = (variant: ConsensusVariant, p: readonly number[]) => {
+    variants[variant] = { p, ...score(p, row, market) };
+  };
+  add('POISSON', vector(row, market, 'POISSON')!);
+  const quoted = vector(row, market, 'MARKET');
+  if (quoted) add('MARKET', quoted);
+  for (const kind of ['INDEPENDENT', 'CONSENSUS'] as const) {
+    const pool = pools[kind];
+    const probabilities = pool && sourceVectors(row, market, pool.sources);
+    if (!pool || !probabilities) continue;
+    const mixed = mixProbabilities(probabilities, pool.weights);
+    add(kind, mixed);
+    add(`${kind}_CALIBRATED`, applyCalibration(mixed, pool.calibration));
+  }
+  return { row, variants };
+}
+
+/** Test metrics of one market. Each kind has its own subset: one can SKIP without the other. */
+function marketReport(
+  market: ConsensusMarket,
+  fits: readonly ConsensusFitReport[],
+  scored: readonly ScoredRow[],
+): ConsensusMarketReport {
+  const isIndependent = ({ variants }: ScoredRow) =>
+    variants.INDEPENDENT_CALIBRATED !== undefined;
+  const isWithMarket = ({ variants }: ScoredRow) =>
+    variants.CONSENSUS_CALIBRATED !== undefined &&
+    variants.MARKET !== undefined;
+  const subsetOf = (variant: ConsensusVariant, rows: readonly ScoredRow[]) => {
+    if (variant === 'POISSON') return rows;
+    return rows.filter(
+      variant.startsWith('INDEPENDENT') ? isIndependent : isWithMarket,
+    );
+  };
+  const summarizeOn = (rows: readonly ScoredRow[]) =>
+    Object.fromEntries(
+      VARIANTS.map((v) => [v, subsetOf(v, rows)] as const)
+        .filter(([, subset]) => subset.length > 0)
+        .map(([v, subset]) => [
+          v,
+          summarize(subset.map((r) => r.variants[v]!)),
+        ]),
+    );
+  const pairedOn = (
+    a: ConsensusVariant,
+    b: ConsensusVariant,
+    rows: readonly ScoredRow[],
+  ): [string, PairedComparison] => [
+    `${a}-${b}`,
+    comparePaired(
+      rows.map(({ row, variants }) => ({
+        block: row.block,
+        lossA: variants[a]!.logLoss,
+        lossB: variants[b]!.logLoss,
+      })),
+    ),
+  ];
+  const independent = scored.filter(isIndependent);
+  const withMarket = scored.filter(isWithMarket);
+  const curves = VARIANTS.map((v) => [v, subsetOf(v, scored)] as const)
+    .filter(([, subset]) => subset.length > 0)
+    .map(
+      ([v, subset]) =>
+        [
+          v,
+          reliabilityCurve(
+            subset.map(({ row, variants }) => ({
+              probabilities: variants[v]!.p,
+              outcome: outcomeOf(row, market),
+            })),
+          ),
+        ] as const,
+    );
+  const competitions = [
+    ...new Set(scored.map(({ row }) => row.competition)),
+  ].sort();
+  return {
+    market,
+    fits,
+    testCount: {
+      independent: independent.length,
+      withMarket: withMarket.length,
+    },
+    overall: summarizeOn(scored),
+    byCompetition: Object.fromEntries(
+      competitions.map((c) => [
+        c,
+        summarizeOn(scored.filter(({ row }) => row.competition === c)),
+      ]),
+    ),
+    paired: Object.fromEntries([
+      pairedOn('INDEPENDENT_CALIBRATED', 'POISSON', independent),
+      pairedOn('INDEPENDENT_CALIBRATED', 'INDEPENDENT', independent),
+      ...(withMarket.length === 0
+        ? []
+        : [
+            pairedOn('CONSENSUS_CALIBRATED', 'POISSON', withMarket),
+            pairedOn('CONSENSUS_CALIBRATED', 'MARKET', withMarket),
+            pairedOn(
+              'INDEPENDENT_CALIBRATED',
+              'MARKET',
+              withMarket.filter(isIndependent),
+            ),
+          ]),
+    ]),
+    reliability: Object.fromEntries(curves),
+    expectedCalibrationError: Object.fromEntries(
+      curves.map(([v, curve]) => [v, expectedCalibrationError(curve)]),
+    ),
+  };
+}
+
+/** Calibrated probabilities of the three markets by test match, in row order. */
+function finalPredictions(
+  matchResult: readonly ScoredRow[],
+  overUnder: readonly ScoredRow[],
+  btts: readonly ScoredRow[],
+): Map<string, ConsensusPrediction> {
+  const predictions = new Map<string, ConsensusPrediction>();
+  matchResult.forEach(({ row, variants: mr }, i) => {
+    const ou = overUnder[i].variants;
+    const bt = btts[i].variants.INDEPENDENT_CALIBRATED?.p;
+    const build = (
+      m: readonly number[] | undefined,
+      o: readonly number[] | undefined,
+    ): MarketProbabilities | null =>
+      m && o && bt
+        ? {
+            homeWin: m[0],
+            draw: m[1],
+            awayWin: m[2],
+            over25: o[0],
+            under25: o[1],
+            bttsYes: bt[0],
+            bttsNo: bt[1],
+          }
+        : null;
+    predictions.set(row.id, {
+      independent: build(
+        mr.INDEPENDENT_CALIBRATED?.p,
+        ou.INDEPENDENT_CALIBRATED?.p,
+      ),
+      consensus: build(mr.CONSENSUS_CALIBRATED?.p, ou.CONSENSUS_CALIBRATED?.p),
+    });
+  });
+  return predictions;
 }
