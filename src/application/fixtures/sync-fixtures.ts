@@ -86,9 +86,23 @@ export interface SyncTarget {
   readonly seasonStartYear: number;
 }
 
+/** Causes that make the calendar of one target incomplete, hence the whole collection FAILED. */
+export type SyncFailure =
+  | 'FETCH_ERROR'
+  | 'HTTP_ERROR'
+  | 'INVALID_JSON'
+  | 'INVALID_PAYLOAD'
+  | 'NO_SEASON'
+  | 'COMPETITION_UNRESOLVED'
+  | 'STAGE_NOT_IN_FORMAT';
+
 export interface SyncBatchReport {
+  readonly target: SyncTarget;
+  /** Null when the target is complete; unresolved teams alone do not make it incomplete. */
+  readonly failure: SyncFailure | null;
   readonly requestPath: string;
-  readonly httpStatus: number;
+  /** Null when no HTTP response was obtained. */
+  readonly httpStatus: number | null;
   readonly sha256: string | null;
   readonly artifactIsNew: boolean;
   readonly competitionCode: string | null;
@@ -116,6 +130,8 @@ export interface SyncBatchReport {
 export interface SyncReport {
   readonly collectionId: string;
   readonly toolVersion: string;
+  /** Stored status of the collection: FAILED as soon as one target is incomplete. */
+  readonly status: 'COMPLETED' | 'FAILED';
   readonly batches: readonly SyncBatchReport[];
 }
 
@@ -136,6 +152,53 @@ const scheduleFacts = (
   isNeutralVenue,
 });
 
+const NO_COUNTS = {
+  matchesCreated: 0,
+  scheduleVersions: 0,
+  resultVersions: 0,
+  estimatedResultVersions: 0,
+  eligibilityVersions: 0,
+  skippedUnresolvedTeams: 0,
+  queuedTeams: 0,
+  teamCandidatesProposed: 0,
+  kickoffChanges: 0,
+  resultCorrections: 0,
+};
+
+/** No response at all (network error, refused request): reported, the other targets still run. */
+const fetchFailure = (target: SyncTarget, error: unknown): SyncBatchReport => ({
+  target,
+  failure: 'FETCH_ERROR',
+  requestPath: `${target.providerCompetitionCode}/${target.seasonStartYear}`,
+  httpStatus: null,
+  sha256: null,
+  artifactIsNew: false,
+  competitionCode: null,
+  season: null,
+  observations: 0,
+  ...NO_COUNTS,
+  anomalies: [
+    {
+      externalMatchId: null,
+      code: 'FETCH_ERROR',
+      detail: error instanceof Error ? error.message : String(error),
+    },
+  ],
+});
+
+/** Why a batch carries no usable season. */
+function unusableBatchFailure(batch: FixtureBatch): SyncFailure {
+  if (batch.httpStatus !== 200) return 'HTTP_ERROR';
+  const codes = batch.anomalies.map((a) => a.code);
+  if (codes.includes('INVALID_JSON')) return 'INVALID_JSON';
+  if (codes.includes('INVALID_PAYLOAD')) return 'INVALID_PAYLOAD';
+  return 'NO_SEASON';
+}
+
+/**
+ * Every target is processed even after a failure and valid batches are kept, but the collection
+ * is COMPLETED only when all of them are complete.
+ */
 export async function syncFixtures(deps: {
   readonly source: FixtureSource;
   readonly store: HistoryStore;
@@ -154,12 +217,19 @@ export async function syncFixtures(deps: {
     kind: 'API_SYNC',
   });
   const batches: SyncBatchReport[] = [];
+  let status: SyncReport['status'];
   try {
     for (const target of deps.targets) {
-      const batch = await source.fetchSeason(
-        target.providerCompetitionCode,
-        target.seasonStartYear,
-      );
+      let batch: FixtureBatch;
+      try {
+        batch = await source.fetchSeason(
+          target.providerCompetitionCode,
+          target.seasonStartYear,
+        );
+      } catch (error) {
+        batches.push(fetchFailure(target, error));
+        continue;
+      }
       const collectedAt = clock.now();
       batches.push(
         await store.inTransaction((uow) =>
@@ -175,12 +245,13 @@ export async function syncFixtures(deps: {
         ),
       );
     }
-    await store.closeCollection(collectionId, 'COMPLETED', clock.now());
+    status = batches.some((b) => b.failure !== null) ? 'FAILED' : 'COMPLETED';
+    await store.closeCollection(collectionId, status, clock.now());
   } catch (error) {
     await store.closeCollection(collectionId, 'FAILED', clock.now());
     throw error;
   }
-  return { collectionId, toolVersion: source.toolVersion, batches };
+  return { collectionId, toolVersion: source.toolVersion, status, batches };
 }
 
 async function applyBatch(
@@ -193,39 +264,33 @@ async function applyBatch(
   minAgreeingMatches: number,
 ): Promise<SyncBatchReport> {
   const anomalies = [...batch.anomalies];
-  const c = {
-    matchesCreated: 0,
-    scheduleVersions: 0,
-    resultVersions: 0,
-    eligibilityVersions: 0,
-    estimatedResultVersions: 0,
-    skippedUnresolvedTeams: 0,
-    queuedTeams: 0,
-    teamCandidatesProposed: 0,
-    kickoffChanges: 0,
-    resultCorrections: 0,
-  };
+  const c = { ...NO_COUNTS };
   const base = {
+    target,
     requestPath: batch.requestPath,
     httpStatus: batch.httpStatus,
     observations: batch.observations.length,
   };
   if (batch.httpStatus !== 200 || batch.season === null) {
+    const failure = unusableBatchFailure(batch);
     return {
       ...base,
+      failure,
       sha256: batch.httpStatus === 200 ? batch.sha256 : null,
       artifactIsNew: false,
       competitionCode: null,
       season: null,
       ...c,
-      anomalies: [
-        ...anomalies,
-        {
-          externalMatchId: null,
-          code: batch.httpStatus === 200 ? 'NO_SEASON' : 'HTTP_ERROR',
-          detail: String(batch.httpStatus),
-        },
-      ],
+      anomalies: anomalies.some((a) => a.code === failure)
+        ? anomalies
+        : [
+            ...anomalies,
+            {
+              externalMatchId: null,
+              code: failure,
+              detail: String(batch.httpStatus),
+            },
+          ],
     };
   }
   const { artifactId, isNew } = await uow.recordArtifact({
@@ -238,8 +303,12 @@ async function applyBatch(
     collectedAt,
   });
   const season = seasonLabelFromStartYear(batch.season.startYear);
-  const report = (competitionCode: string | null): SyncBatchReport => ({
+  const report = (
+    competitionCode: string | null,
+    failure: SyncFailure | null,
+  ): SyncBatchReport => ({
     ...base,
+    failure,
     sha256: batch.sha256,
     artifactIsNew: isNew,
     competitionCode,
@@ -266,7 +335,7 @@ async function applyBatch(
   );
   if (competition.status !== 'RESOLVED') {
     await uow.enqueueResolution(competition.entry, artifactId);
-    return report(null);
+    return report(null, 'COMPETITION_UNRESOLVED');
   }
   const competitionId = competition.internalId as CompetitionId;
   const competitionCode = await uow.competitionCode(competitionId);
@@ -387,7 +456,13 @@ async function applyBatch(
       anomalies,
     });
   }
-  return report(competitionCode);
+  return report(
+    competitionCode,
+    // One unknown stage is enough: the calendar of a declared season is then unreliable.
+    anomalies.some((a) => a.code === 'STAGE_NOT_IN_FORMAT')
+      ? 'STAGE_NOT_IN_FORMAT'
+      : null,
+  );
 }
 
 function storedFinished(
