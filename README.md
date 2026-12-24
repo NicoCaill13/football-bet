@@ -53,6 +53,21 @@ Rien n'est automatisé : chaque commande se lance à la main.
 - `engine:predict-upcoming` refuse d'écrire si l'arbre Git contient un fichier modifié ou non suivi, ou si la dernière synchronisation football-data.org n'est pas à la fois `COMPLETED`, terminée depuis moins de 26 heures et complète pour la saison en cours.
 - Après une synchronisation partielle (`--competitions FL1`), relancer une synchronisation avec les options par défaut avant de prédire.
 
+## Exploitation quotidienne
+
+Rien n'est planifié : installer un CRON demande une décision explicite.
+
+`scripts/daily.sh` enchaîne sauvegarde, synchronisation, prédiction et rapport, et s'arrête au premier échec avec un code non nul. La sauvegarde n'a lieu que si `ENGINE_BACKUP_DIR` est défini : [`docs/engine-backup.md`](docs/engine-backup.md).
+
+Si un CRON est décidé :
+
+- utiliser un clone dédié, sans fichier non suivi, sur un commit fixe : toute modification bloque la publication ;
+- viser 04:30 UTC. Le premier verrou observé en 2026-2027 est à 10:10 UTC ;
+- vérifier le fuseau de la machine : `cron` suit en général l'heure locale. Une machine en veille ne rattrape pas l'exécution manquée ;
+- définir un `PATH` qui contient `node`, `npm` et `docker`, et garder la sortie dans un journal hors du dépôt.
+
+**Jamais en CRON :** `--unlock-test`, les migrations, `engine:resolve-identities`, `engine:news-*`, `prisma:*` et `scripts/update_daily.sh`.
+
 ## Actualités, en observation seule
 
 - Aucun effet sur les prédictions : `observationOnly: true`, `weight: 0`. Mode d'emploi et limites : [`docs/news-observation.md`](docs/news-observation.md).
