@@ -18,13 +18,9 @@ import {
 } from '../../domain/model/poisson-fit';
 import { RESIDUAL_MASS_LIMIT } from '../../domain/model/score-matrix';
 import { AvailabilityMode } from '../../domain/temporal/availability';
-import {
-  BacktestDataSource,
-  Hasher,
-  LeagueDataset,
-  PredictionRecord,
-  PredictionStore,
-} from '../ports/backtest-store';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataSource, LeagueDataset } from '../ports/league-data-source';
+import { PredictionRecord, PredictionStore } from '../ports/prediction-store';
 import { buildManifest } from '../manifests/manifest-builder';
 import { CHAMPION_GOAL_MODEL, POISSON_MODEL_VERSION } from '../models/champion';
 import { evaluatedMatch } from '../forecast/evaluated-rows';
@@ -178,7 +174,7 @@ function runLeagueHorizon(
  * and per-league parameters for every competition; no competition-specific branch.
  */
 export async function runPoissonBacktest(deps: {
-  readonly source: BacktestDataSource;
+  readonly source: LeagueDataSource;
   readonly store: PredictionStore;
   readonly hasher: Hasher;
   readonly engineVersion: string;

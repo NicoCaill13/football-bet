@@ -6,7 +6,7 @@ import {
 } from '../../src/application/prediction/predict-upcoming';
 import { restitutePredictions } from '../../src/application/prediction/restitute-predictions';
 import {
-  PrismaBacktestDataSource,
+  PrismaLeagueDataSource,
   PrismaPredictionStore,
 } from '../../src/infrastructure/persistence/prisma-backtest-store';
 import {
@@ -126,7 +126,7 @@ describe('predict-upcoming and restitution (integration, synthetic league)', () 
 
   const run = () =>
     predictUpcoming({
-      source: new PrismaBacktestDataSource(prisma),
+      source: new PrismaLeagueDataSource(prisma),
       predictions: new PrismaPredictionStore(prisma),
       publications: new PrismaPublicationStore(prisma),
       hasher,

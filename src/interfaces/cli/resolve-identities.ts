@@ -1,10 +1,10 @@
 import { parseArgs } from 'node:util';
-import { PrismaClient } from '.prisma/engine-client';
 import { FOOTBALL_DATA_CO_UK } from '../../application/history/history-reference';
 import { createIdentityResolution } from '../../application/history/resolve-identities';
 import { TeamId } from '../../domain/shared/ids';
 import { SystemClock } from '../../infrastructure/clock/system-clock';
 import { PrismaIdentityResolutionStore } from '../../infrastructure/persistence/prisma-identity-resolution-store';
+import { runCli, withPrisma } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage (TEAM identities; --provider FOOTBALL_DATA_CO_UK (default) or FOOTBALL_DATA_ORG;
@@ -49,8 +49,7 @@ async function main(): Promise<void> {
     return;
   }
   requireDatabaseUrl();
-  const prisma = new PrismaClient();
-  try {
+  await withPrisma(async (prisma) => {
     const resolution = createIdentityResolution({
       store: new PrismaIdentityResolutionStore(prisma),
       clock: new SystemClock(),
@@ -105,14 +104,7 @@ async function main(): Promise<void> {
       await resolution.reject(values.reject, values.note);
       out(`Rejected ${values.reject}`);
     }
-  } finally {
-    await prisma.$disconnect();
-  }
+  });
 }
 
-main().catch((error: unknown) => {
-  process.stderr.write(
-    `${error instanceof Error ? error.message : String(error)}\n`,
-  );
-  process.exitCode = 1;
-});
+runCli(main);

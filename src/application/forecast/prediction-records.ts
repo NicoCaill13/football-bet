@@ -1,5 +1,5 @@
 import { buildScopeKey } from '../../domain/identity/identity-resolution';
-import { PredictionRecord } from '../ports/backtest-store';
+import { PredictionRecord } from '../ports/prediction-store';
 import { EvaluatedMatch } from './evaluated-rows';
 
 export const horizonLabel = (minutes: number): string =>

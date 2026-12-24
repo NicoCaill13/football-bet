@@ -6,7 +6,7 @@ import {
   PublicationPolicy,
   PublicationRejection,
 } from '../../domain/temporal/publication';
-import { MatchResultProbabilities, PredictionModel } from './backtest-store';
+import { MatchResultProbabilities, PredictionModel } from './prediction-store';
 
 export interface PublicationRequest {
   /** Manifest of runKind PRE_MATCH. */

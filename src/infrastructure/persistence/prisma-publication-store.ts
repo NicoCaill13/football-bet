@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '.prisma/engine-client';
-import { PredictionModel } from '../../application/ports/backtest-store';
+import { PredictionModel } from '../../application/ports/prediction-store';
 import {
   CompetitionCoverage,
   PublicationReader,

@@ -4,7 +4,7 @@ import {
   checkRestitution,
   RestitutionRejection,
 } from '../../domain/temporal/publication';
-import { MatchResultProbabilities } from '../ports/backtest-store';
+import { MatchResultProbabilities } from '../ports/prediction-store';
 import {
   CompetitionCoverage,
   PublicationReader,

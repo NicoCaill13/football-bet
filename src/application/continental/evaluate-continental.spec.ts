@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { day, league, match } from '../../../test/support/synthetic-world';
 import { LeagueMatchRecord } from '../../domain/model/information-set';
-import { BacktestDataSource } from '../ports/backtest-store';
+import { LeagueDataSource } from '../ports/league-data-source';
 import { runContinental } from './continental-model';
 import {
   ContinentalEvaluationConfig,
@@ -54,7 +54,7 @@ const hasher = {
 
 function source(cupRecords = cup) {
   const loaded: string[] = [];
-  const s: BacktestDataSource = {
+  const s: LeagueDataSource = {
     loadLeague: (code, seasons) => {
       const all = code === 'UCL' ? cupRecords : domestic.get(code)!;
       const records = all.filter(

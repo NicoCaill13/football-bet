@@ -25,10 +25,8 @@ import {
 import { MarketProbabilities } from '../../domain/model/score-matrix';
 import { runElo } from '../comparison/elo-model';
 import { GoalModelConfig, runGoalModels } from '../comparison/goal-models';
-import {
-  LeagueDataset,
-  MatchResultProbabilities,
-} from '../ports/backtest-store';
+import { LeagueDataset } from '../ports/league-data-source';
+import { MatchResultProbabilities } from '../ports/prediction-store';
 import { tally } from '../../domain/shared/tally';
 
 // v2: Kish N_eff counts bootstrap copies, Elo re-estimated per draw, per-match exclusion causes.

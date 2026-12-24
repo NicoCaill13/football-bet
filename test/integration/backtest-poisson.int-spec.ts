@@ -10,7 +10,7 @@ import { createIdentityResolution } from '../../src/application/history/resolve-
 import { Instant, instantFromEpochMs } from '../../src/domain/shared/instant';
 import { LocalFootballDataCoUkSource } from '../../src/infrastructure/football-data-co-uk/local-history-source';
 import {
-  PrismaBacktestDataSource,
+  PrismaLeagueDataSource,
   PrismaPredictionStore,
 } from '../../src/infrastructure/persistence/prisma-backtest-store';
 import { PrismaHistoryStore } from '../../src/infrastructure/persistence/prisma-history-store';
@@ -56,7 +56,7 @@ describe('Poisson backtest persistence (integration, synthetic fixtures)', () =>
 
   const run = () =>
     runPoissonBacktest({
-      source: new PrismaBacktestDataSource(prisma),
+      source: new PrismaLeagueDataSource(prisma),
       store: new PrismaPredictionStore(prisma),
       hasher,
       engineVersion: 'test-engine',

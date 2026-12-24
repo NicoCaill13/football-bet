@@ -1,0 +1,35 @@
+import { writeFileSync } from 'node:fs';
+import { PrismaClient } from '.prisma/engine-client';
+
+/** Entry point shared by every command: one clear line on stderr and exit code 1 on failure. */
+export function runCli(main: () => Promise<void>): void {
+  main().catch((error: unknown) => {
+    process.stderr.write(
+      `${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    process.exitCode = 1;
+  });
+}
+
+/** Runs with an engine database client, always disconnected afterwards. */
+export async function withPrisma<T>(
+  run: (prisma: PrismaClient) => Promise<T>,
+): Promise<T> {
+  const prisma = new PrismaClient();
+  try {
+    return await run(prisma);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+/** Writes a JSON report and says where. Does nothing without a path. */
+export function writeJsonReport(
+  path: string | undefined,
+  report: unknown,
+  indent = 2,
+): void {
+  if (!path) return;
+  writeFileSync(path, `${JSON.stringify(report, null, indent)}\n`);
+  process.stdout.write(`JSON report written to ${path}\n`);
+}

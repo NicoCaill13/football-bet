@@ -20,7 +20,7 @@ import {
 export type EloSkips = Map<number, Record<string, number>>;
 import { tally } from '../../domain/shared/tally';
 import { evaluatedMatch, EvaluatedMatch } from '../forecast/evaluated-rows';
-import { MatchResultProbabilities } from '../ports/backtest-store';
+import { MatchResultProbabilities } from '../ports/prediction-store';
 
 export interface EloRow extends EvaluatedMatch {
   readonly probabilities: MatchResultProbabilities;

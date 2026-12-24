@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { PrismaClient } from '.prisma/engine-client';
 import { depositNews } from '../../application/news/deposit-news';
 import { REMOVAL_REASONS } from '../../application/news/ports';
 import { removeNews } from '../../application/news/remove-news';
@@ -9,6 +8,7 @@ import { verifyNews } from '../../application/news/verify-news';
 import { parseInstant, toIso } from '../../domain/shared/instant';
 import { FileNewsTextStore } from '../../infrastructure/news/file-news-text-store';
 import { PrismaNewsStore } from '../../infrastructure/news/prisma-news-store';
+import { runCli, withPrisma } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `News archive, observation only: never read by predictions, backtests or restitution.
@@ -65,8 +65,7 @@ async function main(): Promise<void> {
     if (!values.store) throw new Error('--store <dir> is required.');
     return new FileNewsTextStore(values.store);
   };
-  const prisma = new PrismaClient();
-  try {
+  await withPrisma(async (prisma) => {
     const store = new PrismaNewsStore(prisma);
     if (command === 'deposit' && values['find-team'] !== undefined) {
       const teams = await store.teamsNamed(values['find-team']);
@@ -156,14 +155,7 @@ async function main(): Promise<void> {
       const report = await reportNews(store, at?.value);
       out(JSON.stringify({ ...report, at: toIso(report.at) }, null, 2));
     }
-  } finally {
-    await prisma.$disconnect();
-  }
+  });
 }
 
-main().catch((error: unknown) => {
-  process.stderr.write(
-    `${error instanceof Error ? error.message : String(error)}\n`,
-  );
-  process.exitCode = 1;
-});
+runCli(main);

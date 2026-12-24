@@ -20,11 +20,9 @@ import {
   POISSON_MODEL_VERSION,
 } from '../models/champion';
 import { buildManifest } from '../manifests/manifest-builder';
-import {
-  BacktestDataSource,
-  Hasher,
-  PredictionStore,
-} from '../ports/backtest-store';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataSource } from '../ports/league-data-source';
+import { PredictionStore } from '../ports/prediction-store';
 import { PublicationStore } from '../ports/publication-store';
 import { CompetitionRun, publishWindow } from './publish-window';
 import { createPoissonForecaster } from '../forecast/poisson-forecaster';
@@ -83,7 +81,7 @@ const REASON_PREFIX = { FIT: 'FIT_FAILED:', TEAMS: '', MATRIX: 'MATRIX_' };
  * on the same schedule version and manifest is not recomputed.
  */
 export async function predictUpcoming(deps: {
-  readonly source: BacktestDataSource;
+  readonly source: LeagueDataSource;
   readonly predictions: PredictionStore;
   readonly publications: PublicationStore;
   readonly hasher: Hasher;

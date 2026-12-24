@@ -12,12 +12,9 @@ import { RESIDUAL_MASS_LIMIT } from '../../domain/model/score-matrix';
 import { horizonLabel } from '../forecast/prediction-records';
 import { buildManifest } from '../manifests/manifest-builder';
 import { POISSON_MODEL_VERSION } from '../models/champion';
-import {
-  Hasher,
-  LeagueDataset,
-  PredictionModel,
-  PredictionStore,
-} from '../ports/backtest-store';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataset } from '../ports/league-data-source';
+import { PredictionModel, PredictionStore } from '../ports/prediction-store';
 import { RecordsByModel } from './compare-horizon';
 import {
   COMPARISON_MODE,

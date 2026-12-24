@@ -21,12 +21,9 @@ import {
   UCL_MODEL_SETTINGS,
 } from '../continental/ucl-settings';
 import { buildManifest } from '../manifests/manifest-builder';
-import {
-  BacktestDataSource,
-  Hasher,
-  LeagueDataset,
-  PredictionStore,
-} from '../ports/backtest-store';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataSource, LeagueDataset } from '../ports/league-data-source';
+import { PredictionStore } from '../ports/prediction-store';
 import { PublicationStore } from '../ports/publication-store';
 import {
   DEFAULT_PREDICT_UPCOMING_CONFIG,
@@ -90,7 +87,7 @@ function collectedBy(
  * availability used in the evaluation, since the system did not exist at that date.
  */
 export async function predictContinentalUpcoming(deps: {
-  readonly source: BacktestDataSource;
+  readonly source: LeagueDataSource;
   readonly predictions: PredictionStore;
   readonly publications: PublicationStore;
   readonly hasher: Hasher;

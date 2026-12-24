@@ -3,7 +3,8 @@ import {
   canonicalJson,
   NUMBER_CONVENTION,
 } from '../../domain/shared/canonical-json';
-import { Hasher, LeagueDataset } from '../ports/backtest-store';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataset } from '../ports/league-data-source';
 import { buildManifest, datasetFingerprint } from './manifest-builder';
 
 const hasher: Hasher = {

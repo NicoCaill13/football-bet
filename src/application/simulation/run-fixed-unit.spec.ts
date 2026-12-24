@@ -1,4 +1,4 @@
-import { MarketQuote } from '../ports/backtest-store';
+import { MarketQuote } from '../ports/market-data-source';
 import { runFixedUnit, SimulationEntry } from './run-fixed-unit';
 
 const entry = (

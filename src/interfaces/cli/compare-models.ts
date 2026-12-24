@@ -1,20 +1,20 @@
 import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { PrismaClient } from '.prisma/engine-client';
 import { compareModels } from '../../application/comparison/compare-models';
 import { ComparisonReport } from '../../application/comparison/comparison-report';
 import { ModelSummary } from '../../application/comparison/model-scores';
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import {
-  PrismaBacktestDataSource,
+  PrismaLeagueDataSource,
   PrismaMarketDataSource,
   PrismaPredictionStore,
 } from '../../infrastructure/persistence/prisma-backtest-store';
-import { PredictionModel } from '../../application/ports/backtest-store';
+import { PredictionModel } from '../../application/ports/prediction-store';
 import {
   cleanEngineVersion,
   gitEngineVersion,
 } from '../../infrastructure/version/git-engine-version';
+import { runCli, withPrisma, writeJsonReport } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 
 const PERSISTABLE: readonly PredictionModel[] = [
@@ -167,10 +167,9 @@ async function main(): Promise<void> {
   const engineVersion = persist
     ? cleanEngineVersion(values['allow-dirty'] ?? false)
     : gitEngineVersion();
-  const prisma = new PrismaClient();
-  try {
+  await withPrisma(async (prisma) => {
     const { report, rhoTraces } = await compareModels({
-      source: new PrismaBacktestDataSource(prisma),
+      source: new PrismaLeagueDataSource(prisma),
       markets: new PrismaMarketDataSource(prisma),
       store: new PrismaPredictionStore(prisma),
       hasher: new Sha256Hasher(),
@@ -180,10 +179,7 @@ async function main(): Promise<void> {
       onProgress: (m) => process.stderr.write(`${m}\n`),
     });
     print(report);
-    if (values.report) {
-      writeFileSync(values.report, JSON.stringify(report, null, 2));
-      console.log(`JSON report written to ${values.report}`);
-    }
+    writeJsonReport(values.report, report);
     if (values['rho-trace']) {
       writeFileSync(
         values['rho-trace'],
@@ -193,12 +189,7 @@ async function main(): Promise<void> {
         `Rho trace (${rhoTraces.length} lines) written to ${values['rho-trace']}`,
       );
     }
-  } finally {
-    await prisma.$disconnect();
-  }
+  });
 }
 
-main().catch((e: unknown) => {
-  console.error(e instanceof Error ? e.message : e);
-  process.exitCode = 1;
-});
+runCli(main);

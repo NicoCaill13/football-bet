@@ -12,7 +12,7 @@ import { Instant } from '../../src/domain/shared/instant';
 import { FileNewsTextStore } from '../../src/infrastructure/news/file-news-text-store';
 import { PrismaNewsStore } from '../../src/infrastructure/news/prisma-news-store';
 import {
-  PrismaBacktestDataSource,
+  PrismaLeagueDataSource,
   PrismaPredictionStore,
 } from '../../src/infrastructure/persistence/prisma-backtest-store';
 import {
@@ -136,7 +136,7 @@ describe('predict-continental-upcoming (integration, synthetic leagues and cup)'
         .mockResolvedValue(decisionAt as Instant);
     }
     return {
-      source: new PrismaBacktestDataSource(prisma),
+      source: new PrismaLeagueDataSource(prisma),
       predictions: new PrismaPredictionStore(prisma),
       publications,
       hasher: {

@@ -8,7 +8,7 @@ import { MarketProbabilities } from '../../domain/model/score-matrix';
 import { Instant } from '../../domain/shared/instant';
 import { AvailabilityMode } from '../../domain/temporal/availability';
 import { PublicationPolicy } from '../../domain/temporal/publication';
-import { LeagueDataset } from '../ports/backtest-store';
+import { LeagueDataset } from '../ports/league-data-source';
 import { PublicationStore } from '../ports/publication-store';
 import { tally } from '../../domain/shared/tally';
 

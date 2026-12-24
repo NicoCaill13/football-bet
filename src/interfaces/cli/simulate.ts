@@ -1,7 +1,6 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { PrismaClient } from '.prisma/engine-client';
-import { MarketQuote } from '../../application/ports/backtest-store';
+import { MarketQuote } from '../../application/ports/market-data-source';
 import {
   DEFAULT_FIXED_UNIT_CONFIG,
   runFixedUnit,
@@ -11,6 +10,7 @@ import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import { PrismaMarketDataSource } from '../../infrastructure/persistence/prisma-backtest-store';
 import { cleanEngineVersion } from '../../infrastructure/version/git-engine-version';
 import { resourceReport } from './resource-report';
+import { runCli, withPrisma, writeJsonReport } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: simulate --bootstrap <bootstrap-report.json> [--report <file.json>] [--allow-dirty]
@@ -43,7 +43,8 @@ async function main(): Promise<void> {
     provenance?: { engineVersion?: string };
     predictions?: SimulationEntry[];
   };
-  if (!bootstrap.predictions) {
+  const { predictions } = bootstrap;
+  if (!predictions) {
     throw new Error('The bootstrap report has no per-match predictions.');
   }
   const bootstrapEngine = bootstrap.provenance?.engineVersion;
@@ -63,23 +64,16 @@ async function main(): Promise<void> {
       fileSha256: new Sha256Hasher().sha256(bootstrapText),
     },
   };
-  const prisma = new PrismaClient();
   const quotes = new Map<string, readonly MarketQuote[]>();
-  try {
+  await withPrisma(async (prisma) => {
     const source = new PrismaMarketDataSource(prisma);
     for (const code of [
-      ...new Set(bootstrap.predictions.map((p) => p.competition)),
+      ...new Set(predictions.map((p) => p.competition)),
     ].sort())
       for (const [id, q] of await source.loadMarketQuotes(code))
         quotes.set(id, q);
-  } finally {
-    await prisma.$disconnect();
-  }
-  const report = runFixedUnit(
-    bootstrap.predictions,
-    quotes,
-    DEFAULT_FIXED_UNIT_CONFIG,
-  );
+  });
+  const report = runFixedUnit(predictions, quotes, DEFAULT_FIXED_UNIT_CONFIG);
   const resources = resourceReport(started);
   const f = (x: number | null, d = 4) => (x === null ? '-' : x.toFixed(d));
   const print = (label: string, l: typeof report.overall) =>
@@ -98,16 +92,7 @@ async function main(): Promise<void> {
     `SKIP ${report.skippedMatches.length} matches; draw exclusions by cause ${JSON.stringify(skipCauses)}`,
   );
   console.log(`Resources ${JSON.stringify(resources)}`);
-  if (values.report) {
-    writeFileSync(
-      values.report,
-      `${JSON.stringify({ ...report, provenance, resources }, null, 2)}\n`,
-    );
-    console.log(`JSON report written to ${values.report}`);
-  }
+  writeJsonReport(values.report, { ...report, provenance, resources });
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+runCli(main);

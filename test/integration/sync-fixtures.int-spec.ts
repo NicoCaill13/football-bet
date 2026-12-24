@@ -15,7 +15,7 @@ import {
 import { Instant, instantFromEpochMs } from '../../src/domain/shared/instant';
 import { LocalFootballDataCoUkSource } from '../../src/infrastructure/football-data-co-uk/local-history-source';
 import { mapMatchesPayload } from '../../src/infrastructure/football-data-org/match-mapper';
-import { PrismaBacktestDataSource } from '../../src/infrastructure/persistence/prisma-backtest-store';
+import { PrismaLeagueDataSource } from '../../src/infrastructure/persistence/prisma-backtest-store';
 import { PrismaHistoryStore } from '../../src/infrastructure/persistence/prisma-history-store';
 import { PrismaIdentityResolutionStore } from '../../src/infrastructure/persistence/prisma-identity-resolution-store';
 import { createTestClient, truncateAll } from './engine-test-db';
@@ -501,7 +501,7 @@ describe('Champions League sync (integration, synthetic payloads)', () => {
   });
 
   it('loads only the requested cup seasons, with the neutral flag', async () => {
-    const { records } = await new PrismaBacktestDataSource(prisma).loadLeague(
+    const { records } = await new PrismaLeagueDataSource(prisma).loadLeague(
       'UCL',
       ['2024-2025'],
     );

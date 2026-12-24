@@ -2,12 +2,9 @@ import { createHash } from 'node:crypto';
 import { LeagueMatchRecord } from '../../domain/model/information-set';
 import { Instant, instantFromEpochMs } from '../../domain/shared/instant';
 import { err, ok } from '../../domain/shared/result';
-import {
-  BacktestDataSource,
-  Hasher,
-  ManifestRecord,
-  PredictionStore,
-} from '../ports/backtest-store';
+import { Hasher } from '../ports/hasher';
+import { LeagueDataSource } from '../ports/league-data-source';
+import { ManifestRecord, PredictionStore } from '../ports/prediction-store';
 import {
   PublicationRequest,
   PublicationStore,
@@ -102,7 +99,7 @@ function harness(
 ) {
   const requests: PublicationRequest[] = [];
   const manifests: ManifestRecord[] = [];
-  const source: BacktestDataSource = {
+  const source: LeagueDataSource = {
     loadLeague: (code) =>
       Promise.resolve({
         competitionCode: code,

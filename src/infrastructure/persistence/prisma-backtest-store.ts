@@ -1,22 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '.prisma/engine-client';
 import {
-  BacktestDataSource,
+  LeagueDataSource,
   LeagueDataset,
+} from '../../application/ports/league-data-source';
+import {
+  MarketDataSource,
+  MarketQuote,
+} from '../../application/ports/market-data-source';
+import {
   ManifestRecord,
   PredictionModel,
   PredictionRecord,
-  MarketDataSource,
-  MarketQuote,
   PredictionStore,
-} from '../../application/ports/backtest-store';
+} from '../../application/ports/prediction-store';
 import { LeagueMatchRecord } from '../../domain/model/information-set';
 import { instantFromEpochMs } from '../../domain/shared/instant';
 
 const ms = (d: Date) => instantFromEpochMs(d.getTime());
 
 /** Reads the latest version of each history row for one league (read-only). */
-export class PrismaBacktestDataSource implements BacktestDataSource {
+export class PrismaLeagueDataSource implements LeagueDataSource {
   constructor(private readonly prisma: PrismaClient) {}
 
   async loadLeague(

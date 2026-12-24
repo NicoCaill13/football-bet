@@ -1,6 +1,4 @@
-import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { PrismaClient } from '.prisma/engine-client';
 import { DEFAULT_PREDICT_UPCOMING_CONFIG } from '../../application/prediction/predict-upcoming';
 import {
   RestitutedPrediction,
@@ -8,6 +6,7 @@ import {
 } from '../../application/prediction/restitute-predictions';
 import { PrismaPublicationReader } from '../../infrastructure/persistence/prisma-publication-store';
 import { resourceReport } from './resource-report';
+import { runCli, withPrisma, writeJsonReport } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 import { tally } from '../../domain/shared/tally';
 
@@ -61,8 +60,7 @@ async function main(): Promise<void> {
     throw new Error('--days must be > 0 and --lookback-days >= 0.');
   }
   requireDatabaseUrl();
-  const prisma = new PrismaClient();
-  try {
+  await withPrisma(async (prisma) => {
     const report = await restitutePredictions({
       reader: new PrismaPublicationReader(prisma),
       windowDays,
@@ -93,19 +91,8 @@ async function main(): Promise<void> {
     for (const p of report.predictions) console.log(line(p));
     const resources = resourceReport(started);
     console.log(`Resources ${JSON.stringify(resources)}`);
-    if (values.report) {
-      writeFileSync(
-        values.report,
-        `${JSON.stringify({ ...report, resources }, null, 2)}\n`,
-      );
-      console.log(`JSON report written to ${values.report}`);
-    }
-  } finally {
-    await prisma.$disconnect();
-  }
+    writeJsonReport(values.report, { ...report, resources });
+  });
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+runCli(main);
