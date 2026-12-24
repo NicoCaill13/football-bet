@@ -1,5 +1,5 @@
-# Dedicated PostgreSQL for the pre-match engine (prisma/engine). Isolated from the legacy
-# docker-compose.yml and from other projects: own Compose project, container, volume and a
+# Dedicated PostgreSQL for the pre-match engine (prisma/engine). Isolated from
+# other projects: own Compose project, container, volume and a
 # loopback-only port (55432). Local development credentials only, never reused elsewhere.
 #   Start: npm run engine:db:up
 #   Stop:  npm run engine:db:down   (keeps data; add -v manually only to drop the volume)

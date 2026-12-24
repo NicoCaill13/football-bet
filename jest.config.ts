@@ -7,17 +7,7 @@ const config: Config = {
   moduleFileExtensions: ['ts', 'js', 'json'],
   testMatch: ['**/*.spec.ts'],
   setupFilesAfterEnv: ['<rootDir>/test/jest.setup.ts'],
-  collectCoverageFrom: [
-    'src/**/*.ts',
-    '!src/main.ts',
-    '!src/**/*.module.ts',
-    '!src/**/dto/**',
-    '!src/**/__mocks__/**',
-  ],
+  collectCoverageFrom: ['src/**/*.ts'],
   coverageDirectory: 'coverage',
-  moduleNameMapper: {
-    '^src/(.*)$': '<rootDir>/src/$1',   
-    '^\\.\\/providers\\/api-football\\.client$': '<rootDir>/src/import/providers/api-football.client.ts',
-  },
 };
 export default config;
