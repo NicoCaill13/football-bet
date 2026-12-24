@@ -116,6 +116,13 @@ export function assertForecastable(
   }
 }
 
+/** Leagues of the national prediction run, in catalog order. */
+export const FORECAST_LEAGUES: readonly string[] = Object.freeze(
+  COMPETITION_CATALOG.filter((c) => c.status === 'IN_PIPELINE').map(
+    (c) => c.code,
+  ),
+);
+
 /** True for the leagues whose clubs may be forecast. */
 export const isForecastLeague = (code: string): boolean =>
-  COMPETITION_CATALOG.find((c) => c.code === code)?.status === 'IN_PIPELINE';
+  FORECAST_LEAGUES.includes(code);

@@ -1,4 +1,7 @@
-import { assertForecastable } from '../../domain/competition/competition-catalog';
+import {
+  assertForecastable,
+  FORECAST_LEAGUES,
+} from '../../domain/competition/competition-catalog';
 import {
   buildLeagueTimeline,
   informationAt,
@@ -17,11 +20,16 @@ import {
 } from '../../domain/model/score-matrix';
 import { Instant, MS_PER_DAY } from '../../domain/shared/instant';
 import { AvailabilityMode } from '../../domain/temporal/availability';
+import { DEFAULT_LOCK_BEFORE_KICKOFF_MINUTES } from '../../domain/temporal/lock';
 import {
   DEFAULT_MAX_TASK_DELAY_MINUTES,
   PublicationPolicy,
 } from '../../domain/temporal/publication';
-import { POISSON_MODEL_VERSION } from '../backtest/run-poisson-backtest';
+import {
+  CHAMPION_GOAL_MODEL,
+  MINIMUM_EFFECTIVE_SAMPLE_SIZE,
+  POISSON_MODEL_VERSION,
+} from '../models/champion';
 import { buildManifest } from '../manifests/manifest-builder';
 import {
   BacktestDataSource,
@@ -53,13 +61,13 @@ export interface PredictUpcomingConfig {
 export const DEFAULT_PREDICT_UPCOMING_CONFIG: PredictUpcomingConfig =
   Object.freeze({
     runVersion: PRE_MATCH_RUN_VERSION,
-    competitions: ['L1', 'LL', 'PL', 'SA', 'BUN'],
+    competitions: FORECAST_LEAGUES,
     windowDays: 8,
     availabilityMode: 'PRODUCTION',
-    model: { halfLifeDays: 365, xiPerDay: 0.0019, nu: 0.01 },
-    minimumEffectiveSampleSize: 8,
+    model: CHAMPION_GOAL_MODEL,
+    minimumEffectiveSampleSize: MINIMUM_EFFECTIVE_SAMPLE_SIZE,
     policy: {
-      lockBeforeKickoffMinutes: 5,
+      lockBeforeKickoffMinutes: DEFAULT_LOCK_BEFORE_KICKOFF_MINUTES,
       maxTaskDelayMinutes: DEFAULT_MAX_TASK_DELAY_MINUTES,
     },
   });
