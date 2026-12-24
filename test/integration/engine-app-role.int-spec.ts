@@ -1,6 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PrismaClient } from '.prisma/engine-client';
+import { depositNews } from '../../src/application/news/deposit-news';
+import { removeNews } from '../../src/application/news/remove-news';
+import { FileNewsTextStore } from '../../src/infrastructure/news/file-news-text-store';
+import { PrismaNewsStore } from '../../src/infrastructure/news/prisma-news-store';
 import {
   createTestClient,
   requireTestDatabaseUrl,
@@ -62,6 +67,46 @@ describe('restricted engine role (integration)', () => {
     expect([predict.code, predict.stderr]).toEqual([0, '']);
     expect(runCli('report', [], { env }).code).toBe(0);
   }, 60_000);
+
+  it('is enough to archive a news text and remove it with its facts', async () => {
+    const team = await owner.team.create({
+      data: { name: 'Synthetic Club' },
+    });
+    const directory = mkdtempSync(join(tmpdir(), 'news-role-'));
+    try {
+      const store = new PrismaNewsStore(app);
+      const texts = new FileNewsTextStore(join(directory, 'store'));
+      const deposit = await depositNews({
+        store,
+        texts,
+        raw: {
+          team: team.id,
+          url: 'https://club.example/a',
+          publishedAt: new Date(Date.now() - 3_600_000).toISOString(),
+          language: 'fr',
+          source: 'CLUB_STATEMENT',
+          rights: 'OWN_NOTE',
+        },
+        confirmed: true,
+        bytes: Buffer.from('Paul Martin est forfait.'),
+      });
+      if (!deposit.ok) throw new Error(deposit.error.join('; '));
+      expect(await owner.newsEvent.count()).toBe(1);
+      const removal = await removeNews({
+        store,
+        texts,
+        sha256: deposit.value.sha256,
+        scope: 'TEXT_AND_FACTS',
+        reason: 'PRIVACY',
+      });
+      expect(removal.ok).toBe(true);
+      expect(await owner.newsEvent.count()).toBe(0);
+      expect(await owner.newsDocument.count()).toBe(0);
+      expect(await owner.newsRemoval.count()).toBe(1);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 
   it.each([
     [
