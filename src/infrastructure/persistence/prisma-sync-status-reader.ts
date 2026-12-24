@@ -2,6 +2,7 @@ import { PrismaClient } from '.prisma/engine-client';
 import { SyncStatusReader } from '../../application/ports/sync-status';
 import { Instant, instantFromEpochMs } from '../../domain/shared/instant';
 import { LatestSync, SyncedTarget } from '../../domain/temporal/sync-readiness';
+import { databaseNow } from './database-now';
 
 /** Stored request path, e.g. "/v4/competitions/FL1/matches?season=2026&status=...". */
 function targetOf(requestPath: string): SyncedTarget | null {
@@ -18,9 +19,7 @@ export class PrismaSyncStatusReader implements SyncStatusReader {
   constructor(private readonly prisma: PrismaClient) {}
 
   async databaseNow(): Promise<Instant> {
-    const [{ now }] = await this.prisma.$queryRaw<{ now: Date }[]>`
-      SELECT clock_timestamp() AS "now"`;
-    return instantFromEpochMs(now.getTime());
+    return databaseNow(this.prisma);
   }
 
   async latestSync(providerCode: string): Promise<LatestSync | null> {
