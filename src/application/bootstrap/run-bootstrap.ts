@@ -27,6 +27,7 @@ import { runElo } from '../comparison/elo-model';
 import { GoalModelConfig, runGoalModels } from '../comparison/goal-models';
 import { LeagueDataset } from '../ports/league-data-source';
 import { MatchResultProbabilities } from '../ports/prediction-store';
+import { ComparisonReportDto } from '../reports/comparison-report-dto';
 import { tally } from '../../domain/shared/tally';
 
 // v2: Kish N_eff counts bootstrap copies, Elo re-estimated per draw, per-match exclusion causes.
@@ -423,27 +424,7 @@ export function summarizeBootstrap(
 
 /** Reads the frozen choices of a comparison report (selection and consensus at one horizon). */
 export function frozenChoicesFromReport(
-  report: {
-    readonly selections: readonly {
-      readonly horizonMinutes: number;
-      readonly poisson: { readonly config: unknown };
-      readonly elo: { readonly config: unknown };
-    }[];
-    readonly horizons: readonly {
-      readonly horizonMinutes: number;
-      readonly consensus: {
-        readonly markets: readonly {
-          readonly market: string;
-          readonly fits: readonly {
-            readonly kind: string;
-            readonly sources: readonly string[];
-            readonly weights: Readonly<Record<string, number>> | null;
-            readonly calibration: readonly number[] | null;
-          }[];
-        }[];
-      };
-    }[];
-  },
+  report: ComparisonReportDto,
   settings: {
     readonly horizonMinutes: number;
     readonly testSeasons: readonly string[];
@@ -463,20 +444,32 @@ export function frozenChoicesFromReport(
     FrozenChoices['independent'][BootstrapMarket]
   >;
   for (const market of MARKETS) {
-    const fit = horizon.consensus.markets
+    const fit = horizon.markets
       .find((m) => m.market === market)
       ?.fits.find((f) => f.kind === 'INDEPENDENT');
     if (!fit || !fit.weights || !fit.calibration)
       throw new Error(`No frozen independent consensus for ${market}.`);
+    const { weights } = fit;
     independent[market] = {
-      sources: fit.sources as ('POISSON' | 'DIXON_COLES' | 'ELO')[],
-      weights: fit.sources.map((s) => fit.weights![s]),
+      sources: fit.sources.map((source) => {
+        if (source === 'MARKET')
+          throw new Error(
+            `The independent consensus uses the market: ${market}.`,
+          );
+        return source;
+      }),
+      weights: fit.sources.map((source) => {
+        const weight = weights[source];
+        if (weight === undefined)
+          throw new Error(`No weight for ${source} in ${market}.`);
+        return weight;
+      }),
       calibration: fit.calibration,
     };
   }
   return {
-    goalModel: selection.poisson.config as GoalModelConfig,
-    elo: selection.elo.config as EloConfig,
+    goalModel: selection.poisson,
+    elo: selection.elo,
     minimumEffectiveSampleSize: settings.minimumEffectiveSampleSize,
     horizonMinutes: settings.horizonMinutes,
     testSeasons: settings.testSeasons,

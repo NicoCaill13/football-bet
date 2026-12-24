@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { parseBootstrapReport } from '../../application/reports/bootstrap-report-dto';
 import { MarketQuote } from '../../application/ports/market-data-source';
 import {
   DEFAULT_FIXED_UNIT_CONFIG,
   runFixedUnit,
-  SimulationEntry,
 } from '../../application/simulation/run-fixed-unit';
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import { PrismaMarketDataSource } from '../../infrastructure/persistence/prisma-backtest-store';
@@ -37,30 +37,18 @@ async function main(): Promise<void> {
   const allowDirty = values['allow-dirty'] ?? false;
   const engineVersion = cleanEngineVersion(allowDirty);
   const bootstrapText = readFileSync(values.bootstrap, 'utf8');
-  const bootstrap = JSON.parse(bootstrapText) as {
-    version?: string;
-    resultSha256?: string;
-    provenance?: { engineVersion?: string };
-    predictions?: SimulationEntry[];
-  };
+  const bootstrap = parseBootstrapReport(bootstrapText);
   const { predictions } = bootstrap;
-  if (!predictions) {
-    throw new Error('The bootstrap report has no per-match predictions.');
-  }
-  const bootstrapEngine = bootstrap.provenance?.engineVersion;
-  if (
-    !allowDirty &&
-    (bootstrapEngine === undefined || bootstrapEngine.endsWith('-dirty'))
-  )
+  if (!allowDirty && bootstrap.engineVersion.endsWith('-dirty'))
     throw new Error(
-      `The bootstrap report has no committed engine version (${bootstrapEngine ?? 'missing'}).`,
+      `The bootstrap report has no committed engine version (${bootstrap.engineVersion}).`,
     );
   const provenance = {
     engineVersion,
     bootstrap: {
-      version: bootstrap.version ?? null,
-      engineVersion: bootstrapEngine ?? null,
-      resultSha256: bootstrap.resultSha256 ?? null,
+      version: bootstrap.version,
+      engineVersion: bootstrap.engineVersion,
+      resultSha256: bootstrap.resultSha256,
       fileSha256: new Sha256Hasher().sha256(bootstrapText),
     },
   };
