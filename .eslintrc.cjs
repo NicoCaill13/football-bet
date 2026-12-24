@@ -1,4 +1,4 @@
-/* ESLint 8 legacy config. Engine code is strict; frozen legacy code is reported as warnings. */
+/* ESLint 8 configuration (eslintrc format). */
 module.exports = {
   root: true,
   parser: '@typescript-eslint/parser',
@@ -16,24 +16,6 @@ module.exports = {
     '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
   },
   overrides: [
-    {
-      // Frozen legacy code: reported, not blocking, never modified outside an explicit ticket.
-      files: [
-        'src/{common,competitions,elo,fixtures,health,import,injuries,matches,odds,player-impact,prediction,prisma,teams,xg}/**/*.ts',
-        'src/*.ts',
-        'test/**/*.ts',
-        'jest.config.ts',
-      ],
-      rules: {
-        '@typescript-eslint/no-explicit-any': 'warn',
-        '@typescript-eslint/no-unused-vars': 'warn',
-        '@typescript-eslint/ban-ts-comment': 'warn',
-        'prettier/prettier': 'warn',
-        'prefer-const': 'warn',
-        'no-constant-condition': 'warn',
-        'no-self-assign': 'warn',
-      },
-    },
     {
       // Pure domain: no framework, persistence, I/O, clock or randomness.
       files: ['src/domain/**/*.ts'],
