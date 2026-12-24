@@ -18,8 +18,8 @@ import {
 } from '../continental/continental-model';
 import {
   FROZEN_UCL_VARIANT,
-  UCL_EVALUATION_CONFIG,
-} from '../continental/evaluate-continental';
+  UCL_MODEL_SETTINGS,
+} from '../continental/ucl-settings';
 import { buildManifest } from '../manifests/manifest-builder';
 import {
   BacktestDataSource,
@@ -58,15 +58,15 @@ export interface PredictContinentalConfig extends Pick<
 /** Settings evaluated once on 2025-2026, unchanged. */
 export const UCL_PREDICT_CONFIG: PredictContinentalConfig = Object.freeze({
   runVersion: CONTINENTAL_RUN_VERSION,
-  competition: UCL_EVALUATION_CONFIG.competition,
-  strengthLeagues: UCL_EVALUATION_CONFIG.strengthLeagues,
-  openLeagues: UCL_EVALUATION_CONFIG.strengthLeagues.filter(isForecastLeague),
+  competition: UCL_MODEL_SETTINGS.competition,
+  strengthLeagues: UCL_MODEL_SETTINGS.strengthLeagues,
+  openLeagues: UCL_MODEL_SETTINGS.strengthLeagues.filter(isForecastLeague),
   windowDays: DEFAULT_PREDICT_UPCOMING_CONFIG.windowDays,
   availabilityMode: DEFAULT_PREDICT_UPCOMING_CONFIG.availabilityMode,
-  national: UCL_EVALUATION_CONFIG.national,
-  minimumEffectiveSampleSize: UCL_EVALUATION_CONFIG.minimumEffectiveSampleSize,
-  minimumLeagueLinks: UCL_EVALUATION_CONFIG.minimumLeagueLinks,
-  trainingHorizonMinutes: UCL_EVALUATION_CONFIG.primaryHorizonMinutes,
+  national: UCL_MODEL_SETTINGS.national,
+  minimumEffectiveSampleSize: UCL_MODEL_SETTINGS.minimumEffectiveSampleSize,
+  minimumLeagueLinks: UCL_MODEL_SETTINGS.minimumLeagueLinks,
+  trainingHorizonMinutes: UCL_MODEL_SETTINGS.primaryHorizonMinutes,
   variant: FROZEN_UCL_VARIANT,
   policy: DEFAULT_PREDICT_UPCOMING_CONFIG.policy,
 });

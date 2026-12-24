@@ -1,7 +1,4 @@
-import {
-  COMPETITION_CATALOG,
-  isForecastLeague,
-} from '../../domain/competition/competition-catalog';
+import { isForecastLeague } from '../../domain/competition/competition-catalog';
 import {
   comparePaired,
   PairedComparison,
@@ -35,6 +32,7 @@ import {
   runContinental,
   variantKey,
 } from './continental-model';
+import { UCL_MODEL_SETTINGS } from './ucl-settings';
 
 export const CONTINENTAL_EVALUATION_VERSION = 'continental-evaluation-v1';
 const MODE = 'ESTIMATED_SIMULATION' as const;
@@ -61,14 +59,7 @@ export interface ContinentalEvaluationConfig {
 /** Stage 3 protocol, validated 2026-12-24. National and Elo settings are the Stage 2 ones. */
 export const UCL_EVALUATION_CONFIG: ContinentalEvaluationConfig = Object.freeze(
   {
-    competition: 'UCL',
-    strengthLeagues: COMPETITION_CATALOG.filter(
-      (c) => c.kind === 'DOMESTIC_LEAGUE',
-    ).map((c) => c.code),
-    national: { xiPerDay: 0.0019, nu: 0.01 },
-    minimumEffectiveSampleSize: 8,
-    minimumLeagueLinks: 5,
-    primaryHorizonMinutes: 10,
+    ...UCL_MODEL_SETTINGS,
     horizonsMinutes: [10, 60, 1440],
     warmUpSeasons: ['2023-2024'],
     selectionSeason: '2024-2025',
@@ -82,16 +73,6 @@ export const UCL_EVALUATION_CONFIG: ContinentalEvaluationConfig = Object.freeze(
     },
   },
 );
-
-/**
- * Settings frozen by the selection on 2024-2025. The test season cannot be read while this is
- * null, and is evaluated with exactly these settings.
- */
-export const FROZEN_UCL_VARIANT: ContinentalVariant | null = {
-  effects: 'SYMMETRIC',
-  kappa: 0.1,
-  halfLifeDays: 730,
-};
 
 export class TestSeasonLockedError extends Error {}
 

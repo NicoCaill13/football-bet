@@ -5,7 +5,6 @@ import { variantKey } from '../../application/continental/continental-model';
 import {
   ContinentalEvaluationReport,
   evaluateContinental,
-  FROZEN_UCL_VARIANT,
 } from '../../application/continental/evaluate-continental';
 import { PairedComparison } from '../../domain/evaluation/paired-comparison';
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
@@ -15,6 +14,7 @@ import {
   gitEngineVersion,
 } from '../../infrastructure/version/git-engine-version';
 import { requireDatabaseUrl } from './require-database-url';
+import { FROZEN_UCL_VARIANT } from '../../application/continental/ucl-settings';
 
 const USAGE = `Usage: evaluate-ucl [--report <file.json>] [--unlock-test]
 Walk-forward evaluation of 90-minute UCL probabilities. Reads the database, writes nothing to it.

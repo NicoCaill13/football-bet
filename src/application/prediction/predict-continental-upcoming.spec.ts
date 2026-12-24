@@ -13,7 +13,7 @@ import {
 } from '../../domain/shared/instant';
 import { ok } from '../../domain/shared/result';
 import { runContinental, variantKey } from '../continental/continental-model';
-import { FROZEN_UCL_VARIANT } from '../continental/evaluate-continental';
+import { FROZEN_UCL_VARIANT } from '../continental/ucl-settings';
 import { ManifestRecord } from '../ports/backtest-store';
 import { PublicationRequest } from '../ports/publication-store';
 import {
