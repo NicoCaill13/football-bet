@@ -156,6 +156,7 @@ const smallConfig: ComparisonConfig = {
     promotedTeamPrior: false,
     xiPerDay: 0.0019,
   },
+  dualTemporalGrid: { shortHalfLifeDays: [60], eta: [0, 0.3] },
 };
 
 describe('compareModels (in-memory, synthetic league)', () => {
@@ -195,7 +196,13 @@ describe('compareModels (in-memory, synthetic league)', () => {
     const { out } = await run();
     const h = out.report.horizons[0];
     expect(h.perimeter).toBeGreaterThan(0);
-    for (const m of ['CHAMPION_POISSON', 'POISSON', 'DIXON_COLES', 'ELO']) {
+    for (const m of [
+      'CHAMPION_POISSON',
+      'POISSON',
+      'DIXON_COLES',
+      'ELO',
+      'DUAL_TEMPORAL',
+    ]) {
       expect(h.overall[m].count).toBe(h.perimeter);
     }
     expect(h.overall.ELO.overUnder25).toBeNull();
@@ -241,24 +248,126 @@ describe('compareModels (in-memory, synthetic league)', () => {
   it('compares each market series on its own subset without substitution', async () => {
     const { out } = await run();
     const lines = out.report.horizons[0].market;
-    const bet365 = lines.find((l) => l.operator === 'BET365');
-    const pinnacle = lines.find((l) => l.operator === 'PINNACLE');
+    const bet365 = lines.find(
+      (l) => l.operator === 'BET365' && l.method === 'MULTIPLICATIVE',
+    );
+    const pinnacle = lines.find(
+      (l) => l.operator === 'PINNACLE' && l.method === 'MULTIPLICATIVE',
+    );
     expect(bet365!.count).toBe(out.report.horizons[0].perimeter);
     expect(pinnacle!.count).toBe(0);
     expect(pinnacle!.invalid).toBe(out.report.horizons[0].perimeter);
     expect(pinnacle!.marketLogLoss).toBeNull();
   });
 
+  it('compares additive, Power and Shin to the multiplicative reference, per series', async () => {
+    const { out } = await run();
+    const lines = out.report.horizons[0].market.filter(
+      (l) => l.operator === 'BET365',
+    );
+    expect(lines.map((l) => l.method)).toEqual([
+      'MULTIPLICATIVE',
+      'ADDITIVE',
+      'POWER',
+      'SHIN',
+    ]);
+    const [reference, ...alternatives] = lines;
+    expect(reference.vsMultiplicative).toBeNull();
+    for (const l of alternatives) {
+      expect(l.count + l.invalid).toBe(reference.count + reference.invalid);
+      expect(l.vsMultiplicative!.count).toBe(l.count);
+      expect(l.marketLogLoss).not.toBe(reference.marketLogLoss);
+    }
+    expect(out.report.marginRemovalVersion).toBe('margin-removal-v2');
+  });
+
+  it('selects the dual time scale on validation; eta = 0 reproduces the champion exactly', async () => {
+    const { out } = await run();
+    const sel = out.report.selections[0].dualTemporal;
+    expect(sel.grid.map((g) => g.config)).toEqual([
+      { shortHalfLifeDays: 60, eta: 0 },
+      { shortHalfLifeDays: 60, eta: 0.3 },
+    ]);
+    expect(sel.validationPerimeter).toBeGreaterThan(0);
+    const best = Math.min(...sel.grid.map((g) => g.criterion!));
+    expect(sel.grid.find((g) => g.config === sel.config)!.criterion).toBe(best);
+    const paired =
+      out.report.horizons[0].paired['DUAL_TEMPORAL-CHAMPION_POISSON/1X2'];
+    expect(paired.count).toBe(out.report.horizons[0].perimeter);
+    if (sel.config.eta === 0) expect(paired.meanDifference).toBe(0);
+  });
+
+  it('evaluates the consensus on test seasons; the incomplete Pinnacle series is never used', async () => {
+    const { out } = await run();
+    const c = out.report.horizons[0].consensus;
+    expect(c.marketSeries.operator).toBe('BET365');
+    const mr = c.markets.find((m) => m.market === 'MATCH_RESULT')!;
+    expect(mr.testCount.independent).toBeGreaterThan(0);
+    // Synthetic Bet365 1X2 quotes exist, O/U quotes do not: no consensus record is archived.
+    expect(mr.testCount.withMarket).toBe(mr.testCount.independent);
+    const ou = c.markets.find((m) => m.market === 'OVER_UNDER_2_5')!;
+    expect(ou.testCount.withMarket).toBe(0);
+  });
+
   it('persists one manifest per model; Elo predictions carry only 1X2', async () => {
     const { store, out } = await run();
-    expect(store.manifests.map((m) => m.modelVersion)).toHaveLength(3);
+    expect(store.manifests.map((m) => m.modelVersion)).toEqual([
+      'poisson-independent-v1',
+      'dixon-coles-two-stage-v1',
+      'elo-1x2-v1',
+      'consensus-v1-independent',
+      'consensus-v1-with-market',
+    ]);
+    // Consensus series under their own families; the dual time-scale challenger is not persisted.
+    expect(store.saved.map((s) => s.model)).toEqual([
+      'POISSON',
+      'DIXON_COLES',
+      'ELO',
+      'CONSENSUS_INDEPENDENT',
+      'CONSENSUS_WITH_MARKET',
+    ]);
     const elo = store.saved.find((s) => s.model === 'ELO')!;
     expect(elo.predictions.length).toBeGreaterThan(0);
     expect('over25' in elo.predictions[0].probabilities).toBe(false);
+    const independent = store.saved.find(
+      (s) => s.model === 'CONSENSUS_INDEPENDENT',
+    )!;
+    expect(independent.predictions.length).toBeGreaterThan(0);
+    // All three markets archived (BTTS is the independent calibrated BTTS).
+    expect('bttsYes' in independent.predictions[0].probabilities).toBe(true);
     expect(Object.keys(out.report.manifests).sort()).toEqual([
+      'CONSENSUS_INDEPENDENT',
+      'CONSENSUS_WITH_MARKET',
       'DIXON_COLES',
       'ELO',
       'POISSON',
+    ]);
+    expect(out.report.dualTemporalVersion).toBe('poisson-dual-temporal-v1');
+  });
+
+  it('persists only the requested families; manifests are reported for all', async () => {
+    const store = new MemoryStore();
+    const out = await compareModels({
+      source: new FakeSource(records),
+      markets: new FakeMarkets(quotes),
+      store,
+      hasher,
+      engineVersion: 'test-engine',
+      config: smallConfig,
+      persistModels: ['CONSENSUS_INDEPENDENT', 'CONSENSUS_WITH_MARKET'],
+    });
+    expect(store.saved.map((s) => s.model)).toEqual([
+      'CONSENSUS_INDEPENDENT',
+      'CONSENSUS_WITH_MARKET',
+    ]);
+    expect(store.manifests.map((m) => m.modelVersion)).toEqual([
+      'consensus-v1-independent',
+      'consensus-v1-with-market',
+    ]);
+    expect(Object.keys(out.report.manifests)).toHaveLength(5);
+    expect(Object.keys(out.report.persisted).sort()).toEqual([
+      'CONSENSUS_INDEPENDENT',
+      'CONSENSUS_WITH_MARKET',
     ]);
   });
 

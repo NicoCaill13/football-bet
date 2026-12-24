@@ -1,3 +1,4 @@
+import { DUAL_TEMPORAL_VERSION } from '../../domain/model/dual-temporal';
 import { DIXON_COLES_VERSION } from '../../domain/model/dixon-coles';
 import { EloConfig, ELO_VERSION } from '../../domain/model/elo';
 import {
@@ -10,7 +11,12 @@ import {
   weekBlock,
 } from '../../domain/evaluation/paired-comparison';
 import { buildScopeKey } from '../../domain/identity/identity-resolution';
-import { removeMarginMultiplicative } from '../../domain/market/margin-removal';
+import {
+  MARGIN_METHODS,
+  MARGIN_REMOVAL_VERSION,
+  MarginMethod,
+  removeMargin,
+} from '../../domain/market/margin-removal';
 import {
   buildLeagueTimeline,
   decisionFor,
@@ -46,10 +52,27 @@ import {
   PredictionStore,
 } from '../ports/backtest-store';
 import { EloRow, EloSkips, runElo } from './elo-model';
+import {
+  DualTemporalRow,
+  DualTemporalVariant,
+  runDualTemporal,
+  variantKey,
+} from './dual-temporal-model';
+import {
+  CONSENSUS_MARKET_SERIES,
+  CONSENSUS_VERSION,
+  ConsensusReport,
+  ConsensusRow,
+  evaluateConsensus,
+} from './consensus-evaluation';
 import { GoalModelConfig, GoalRow, runGoalModels } from './goal-models';
 
 // v2: constant validation perimeter for grid selection, Elo skips reported.
-export const COMPARISON_VERSION = 'champion-challenger-v2';
+// v3: margin removal methods. v4: dual time-scale challenger (DUAL_TEMPORAL).
+// v5: consensus and output calibration (independent / with market).
+// v6: consensus series persisted under their own model families; the dual time-scale challenger
+//     is reported only (eta = 0 reproduces the champion, nothing new to archive).
+export const COMPARISON_VERSION = 'champion-challenger-v6';
 const MODE = 'ESTIMATED_SIMULATION' as const;
 
 export interface ComparisonConfig {
@@ -74,6 +97,14 @@ export interface ComparisonConfig {
   };
   /** Lot 2 champion (xi = 0.0019/day, nu = 0.01, neutral prior). */
   readonly champion: GoalModelConfig;
+  /**
+   * Dual time scale (spec 4): long scale = champion, blended with a short scale. eta = 0 is the
+   * champion itself, so the grid always contains the reference.
+   */
+  readonly dualTemporalGrid: {
+    readonly shortHalfLifeDays: readonly number[];
+    readonly eta: readonly number[];
+  };
 }
 
 export const DEFAULT_COMPARISON_CONFIG: ComparisonConfig = Object.freeze({
@@ -106,6 +137,10 @@ export const DEFAULT_COMPARISON_CONFIG: ComparisonConfig = Object.freeze({
     nu: 0.01,
     promotedTeamPrior: false,
     xiPerDay: 0.0019,
+  },
+  dualTemporalGrid: {
+    shortHalfLifeDays: [45, 60, 90],
+    eta: [0, 0.1, 0.2, 0.3, 0.5],
   },
 });
 
@@ -172,7 +207,7 @@ function summarizeScored(
 // ---------------------------------------------------------------------------------------------
 
 export interface GridLine {
-  readonly config: GoalModelConfig | EloConfig;
+  readonly config: GoalModelConfig | EloConfig | DualTemporalVariant;
   /** Selection criterion on the validation seasons (lower is better). */
   readonly criterion: number | null;
   readonly count: number;
@@ -192,6 +227,12 @@ export interface Selection {
     readonly config: EloConfig;
     readonly grid: readonly GridLine[];
   };
+  /** Selected on its own constant validation perimeter (rows where every scale fits). */
+  readonly dualTemporal: {
+    readonly config: DualTemporalVariant;
+    readonly grid: readonly GridLine[];
+    readonly validationPerimeter: number;
+  };
   /** Size of the constant validation perimeter used by the goal grids and the Elo grid. */
   readonly validationPerimeter: { readonly goal: number; readonly elo: number };
   /** Elo calibration failures summed over the whole validation grid (all configs, horizons). */
@@ -206,9 +247,14 @@ export interface MarketReferenceLine {
   readonly operator: string;
   readonly market: 'MATCH_RESULT' | 'OVER_UNDER_2_5';
   readonly phase: string;
+  /** Margin removal method; MULTIPLICATIVE is the reference. */
+  readonly method: MarginMethod;
   readonly count: number;
+  /** Quotes of this series rejected for this method (input or distribution). */
   readonly invalid: number;
   readonly marketLogLoss: number | null;
+  /** Paired loss difference (method - MULTIPLICATIVE) on matches valid for both; null for the reference. */
+  readonly vsMultiplicative: PairedComparison | null;
   readonly vs: Readonly<
     Record<
       string,
@@ -226,6 +272,10 @@ export interface HorizonComparison {
   /** Constant perimeter: test matches predicted by Champion, Poisson, Dixon-Coles and Elo. */
   readonly perimeter: number;
   /** Elo decisions skipped for the selected config (validation + test seasons), by reason. */
+  /** Dual time-scale rows skipped per competition (fit failures of any scale). */
+  readonly dualTemporalSkipped: Readonly<
+    Record<string, Readonly<Record<string, number>>>
+  >;
   readonly eloSkipped: Readonly<
     Record<string, Readonly<Record<string, number>>>
   >;
@@ -235,6 +285,8 @@ export interface HorizonComparison {
   readonly overall: Readonly<Record<string, ModelSummary>>;
   readonly paired: Readonly<Record<string, PairedComparison>>;
   readonly market: readonly MarketReferenceLine[];
+  /** Consensus and output calibration (weights and calibration on validation, metrics on test). */
+  readonly consensus: ConsensusReport;
   readonly effectiveSampleSize: readonly {
     readonly threshold: number;
     readonly coverage: number;
@@ -258,6 +310,9 @@ export interface HorizonComparison {
 
 export interface ComparisonReport {
   readonly version: string;
+  readonly marginRemovalVersion: string;
+  /** Dual time-scale challenger: reported only, not persisted (eta = 0 is the champion). */
+  readonly dualTemporalVersion: string;
   readonly engineVersion: string;
   readonly datasetSha256: string;
   readonly configSha256: string;
@@ -294,6 +349,17 @@ interface LeagueContext {
   readonly quotes: ReadonlyMap<string, readonly MarketQuote[]>;
 }
 
+/** Persisted series: the three Lot 3 families plus the two consensus families (spec 9.1). */
+type PersistedModel = PredictionModel;
+
+const PERSISTED_MODELS: readonly PersistedModel[] = [
+  'POISSON',
+  'DIXON_COLES',
+  'ELO',
+  'CONSENSUS_INDEPENDENT',
+  'CONSENSUS_WITH_MARKET',
+];
+
 const keyOf = (c: GoalModelConfig): string =>
   `${c.halfLifeDays}|${c.nu}|${c.promotedTeamPrior}|${c.xiPerDay ?? ''}`;
 const eloKey = (c: EloConfig): string =>
@@ -317,6 +383,8 @@ export async function compareModels(deps: {
   readonly engineVersion: string;
   readonly config?: ComparisonConfig;
   readonly persist?: boolean;
+  /** Families to persist when persist is on (default: all); manifests are reported for all. */
+  readonly persistModels?: readonly PersistedModel[];
   readonly onProgress?: (message: string) => void;
 }): Promise<{ report: ComparisonReport; rhoTraces: RhoTraceLine[] }> {
   const config = deps.config ?? DEFAULT_COMPARISON_CONFIG;
@@ -468,6 +536,53 @@ export async function compareModels(deps: {
     eloLosses.set(eloKey(c), byHorizon);
   });
 
+  const dualVariants: DualTemporalVariant[] = [];
+  for (const shortHalfLifeDays of config.dualTemporalGrid.shortHalfLifeDays)
+    for (const eta of config.dualTemporalGrid.eta)
+      dualVariants.push({ shortHalfLifeDays, eta });
+  const runDualAll = (
+    variants: readonly DualTemporalVariant[],
+    seasons: ReadonlySet<string>,
+  ) => {
+    const runs = new Map<string, Map<number, DualTemporalRow[]>>();
+    const skipped: Record<string, Record<string, number>> = {};
+    for (const [code, ctx] of leagues) {
+      const r = runDualTemporal({
+        timeline: ctx.timeline,
+        records: ctx.dataset.records,
+        long: config.champion,
+        variants,
+        horizonsMinutes: config.horizonsMinutes,
+        seasons,
+      });
+      runs.set(code, r.rows);
+      skipped[code] = r.diagnostics.skipped;
+    }
+    return { runs, skipped };
+  };
+  progress(`validation dual time-scale grid (${dualVariants.length} variants)`);
+  const dualValidation = runDualAll(dualVariants, validation);
+  const dualLosses = (h: number) => {
+    const byVariant = new Map<string, Map<string, number>>(
+      dualVariants.map((v) => [variantKey(v), new Map()]),
+    );
+    for (const [code, rowsByH] of dualValidation.runs)
+      for (const row of rowsByH.get(h) ?? []) {
+        if (row.minEffectiveMatches < config.minimumEffectiveSampleSize)
+          continue;
+        for (const v of dualVariants) {
+          const p = row.variants.get(variantKey(v))!;
+          byVariant
+            .get(variantKey(v))!
+            .set(
+              matchKey(code, row.matchId),
+              meanGoalLogLoss(scoreRow(p, row.homeGoals, row.awayGoals)),
+            );
+        }
+      }
+    return byVariant;
+  };
+
   const selections: Selection[] = config.horizonsMinutes.map((h) => {
     const goalPerimeter = intersectKeys(
       goalConfigs.map((c) => goalLosses.get(keyOf(c))!.get(h)!.p),
@@ -492,6 +607,13 @@ export async function compareModels(deps: {
       criterion: meanOn(eloLosses.get(eloKey(c))!.get(h)!, eloPerimeter),
       count: eloPerimeter.length,
     }));
+    const dualByVariant = dualLosses(h);
+    const dualPerimeter = intersectKeys([...dualByVariant.values()]);
+    const dGrid = dualVariants.map((v) => ({
+      config: v,
+      criterion: meanOn(dualByVariant.get(variantKey(v))!, dualPerimeter),
+      count: dualPerimeter.length,
+    }));
     const best = <T extends GridLine>(g: readonly T[]): T =>
       [...g].sort(
         (a, b) => (a.criterion ?? Infinity) - (b.criterion ?? Infinity),
@@ -510,6 +632,11 @@ export async function compareModels(deps: {
         grid: dcGrid,
       },
       elo: { config: best(eGrid).config as EloConfig, grid: eGrid },
+      dualTemporal: {
+        config: best(dGrid).config as DualTemporalVariant,
+        grid: dGrid,
+        validationPerimeter: dualPerimeter.length,
+      },
       promotedPriorAblation: {
         bestWithout: bestFor(false),
         bestWith: bestFor(true),
@@ -542,12 +669,24 @@ export async function compareModels(deps: {
     return eloRunCache.get(k)!;
   };
 
+  const dualRunCache = new Map<string, ReturnType<typeof runDualAll>>();
+  const dualRun = (v: DualTemporalVariant) => {
+    const k = variantKey(v);
+    if (!dualRunCache.has(k)) {
+      progress(`evaluation dual time-scale run ${k}`);
+      dualRunCache.set(k, runDualAll([v], evaluation));
+    }
+    return dualRunCache.get(k)!;
+  };
+
   const horizons: HorizonComparison[] = [];
   const rhoTraces: RhoTraceLine[] = [];
-  const persistRows: Record<PredictionModel, PredictionRecord[]> = {
+  const persistRows: Record<PersistedModel, PredictionRecord[]> = {
     POISSON: [],
     DIXON_COLES: [],
     ELO: [],
+    CONSENSUS_INDEPENDENT: [],
+    CONSENSUS_WITH_MARKET: [],
   };
 
   for (const sel of selections) {
@@ -560,6 +699,8 @@ export async function compareModels(deps: {
       promotedTeamPrior: !sel.poisson.config.promotedTeamPrior,
     });
     const elo = eloRun(sel.elo.config);
+    const dualKey = variantKey(sel.dualTemporal.config);
+    const dual = dualRun(sel.dualTemporal.config);
 
     const index = <R extends { matchId: string }>(
       runs: Map<string, Map<number, R[]>>,
@@ -574,6 +715,8 @@ export async function compareModels(deps: {
     const dcIdx = index(dixon.runs);
     const flipIdx = index(flipped.runs);
     const eloIdx = index(elo.runs);
+    const dualIdx = index(dual.runs);
+    const dualSkipped: Record<string, Record<string, number>> = dual.skipped;
     const eloSkipped: Record<string, Record<string, number>> = {};
     for (const [code, byH] of elo.skipped) eloSkipped[code] = byH.get(h) ?? {};
     const minN = config.minimumEffectiveSampleSize;
@@ -609,17 +752,20 @@ export async function compareModels(deps: {
           d !== undefined &&
           d.dixonColes !== null &&
           d.minEffectiveMatches >= minN &&
-          eloIdx.has(id)
+          eloIdx.has(id) &&
+          (dualIdx.get(id)?.row.minEffectiveMatches ?? -1) >= minN
         );
       })
       .sort();
 
-    type Model = 'CHAMPION_POISSON' | 'POISSON' | 'DIXON_COLES' | 'ELO';
+    type Model =
+      'CHAMPION_POISSON' | 'POISSON' | 'DIXON_COLES' | 'ELO' | 'DUAL_TEMPORAL';
     const scoredBy: Record<Model, Map<string, Scored>> = {
       CHAMPION_POISSON: new Map(),
       POISSON: new Map(),
       DIXON_COLES: new Map(),
       ELO: new Map(),
+      DUAL_TEMPORAL: new Map(),
     };
     const blockOf = new Map<string, string>();
     const codeOf = new Map<string, string>();
@@ -638,6 +784,11 @@ export async function compareModels(deps: {
       );
       const e = eloIdx.get(id)!.row;
       scoredBy.ELO.set(id, scoreRow(e.probabilities, e.homeGoals, e.awayGoals));
+      const dt = dualIdx.get(id)!.row;
+      scoredBy.DUAL_TEMPORAL.set(
+        id,
+        scoreRow(dt.variants.get(dualKey)!, dt.homeGoals, dt.awayGoals),
+      );
       blockOf.set(id, weekBlock(p.row.kickoffAt));
       codeOf.set(id, p.code);
     }
@@ -646,6 +797,7 @@ export async function compareModels(deps: {
       'POISSON',
       'DIXON_COLES',
       'ELO',
+      'DUAL_TEMPORAL',
     ];
     const summaryOf = (m: Model, ids: readonly string[]) =>
       summarizeScored(
@@ -703,6 +855,21 @@ export async function compareModels(deps: {
       'DIXON_COLES-POISSON/BTTS': pairedOn('DIXON_COLES', 'POISSON', 'btts'),
       'ELO-POISSON/1X2': pairedOn('ELO', 'POISSON', 'matchResult'),
       'ELO-DIXON_COLES/1X2': pairedOn('ELO', 'DIXON_COLES', 'matchResult'),
+      'DUAL_TEMPORAL-CHAMPION_POISSON/1X2': pairedOn(
+        'DUAL_TEMPORAL',
+        'CHAMPION_POISSON',
+        'matchResult',
+      ),
+      'DUAL_TEMPORAL-CHAMPION_POISSON/OU25': pairedOn(
+        'DUAL_TEMPORAL',
+        'CHAMPION_POISSON',
+        'overUnder25',
+      ),
+      'DUAL_TEMPORAL-CHAMPION_POISSON/BTTS': pairedOn(
+        'DUAL_TEMPORAL',
+        'CHAMPION_POISSON',
+        'btts',
+      ),
     };
 
     // Market references: one series at a time, each on its own subset of the perimeter.
@@ -727,79 +894,171 @@ export async function compareModels(deps: {
     }
     const market: MarketReferenceLine[] = [...series.entries()]
       .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([, s]) => {
+      .flatMap(([, s]) => {
         const outcomes =
           s.market === 'MATCH_RESULT'
             ? ['HOME_WIN', 'DRAW', 'AWAY_WIN']
             : ['OVER', 'UNDER'];
-        const marketLoss = new Map<string, number>();
-        let invalid = 0;
-        for (const id of perimeterIds) {
-          const q = (leagues.get(codeOf.get(id)!)!.quotes.get(id) ?? []).find(
-            (x) =>
-              x.operator === s.operator &&
-              x.market === s.market &&
-              x.phase === s.phase,
-          );
-          if (!q) continue;
-          const ref = removeMarginMultiplicative(
-            outcomes.map((o) => q.prices[o]),
-            outcomes.length,
-          );
-          if (!ref.ok) {
-            invalid += 1;
-            continue;
+        const lossByMethod = new Map<MarginMethod, Map<string, number>>();
+        const invalidByMethod = new Map<MarginMethod, number>();
+        for (const method of MARGIN_METHODS) {
+          const marketLoss = new Map<string, number>();
+          let invalid = 0;
+          for (const id of perimeterIds) {
+            const q = (leagues.get(codeOf.get(id)!)!.quotes.get(id) ?? []).find(
+              (x) =>
+                x.operator === s.operator &&
+                x.market === s.market &&
+                x.phase === s.phase,
+            );
+            if (!q) continue;
+            const ref = removeMargin(
+              method,
+              outcomes.map((o) => q.prices[o]),
+              outcomes.length,
+            );
+            if (!ref.ok) {
+              invalid += 1;
+              continue;
+            }
+            const row = pIdx.get(id)!.row;
+            const q3 = ref.value.probabilities;
+            const sc =
+              s.market === 'MATCH_RESULT'
+                ? scoreMatchResult(
+                    { homeWin: q3[0], draw: q3[1], awayWin: q3[2] },
+                    row.homeGoals,
+                    row.awayGoals,
+                  )
+                : scoreBinary(
+                    q3[0],
+                    q3[1],
+                    isOver25(row.homeGoals, row.awayGoals),
+                  );
+            marketLoss.set(id, sc.logLoss);
           }
-          const row = pIdx.get(id)!.row;
-          const q3 = ref.value.probabilities;
-          const sc =
-            s.market === 'MATCH_RESULT'
-              ? scoreMatchResult(
-                  { homeWin: q3[0], draw: q3[1], awayWin: q3[2] },
-                  row.homeGoals,
-                  row.awayGoals,
-                )
-              : scoreBinary(
-                  q3[0],
-                  q3[1],
-                  isOver25(row.homeGoals, row.awayGoals),
-                );
-          marketLoss.set(id, sc.logLoss);
+          lossByMethod.set(method, marketLoss);
+          invalidByMethod.set(method, invalid);
         }
-        const ids = [...marketLoss.keys()].sort();
+        const reference = lossByMethod.get('MULTIPLICATIVE')!;
         const vsModels: Model[] =
           s.market === 'MATCH_RESULT'
             ? ['POISSON', 'DIXON_COLES', 'ELO']
             : ['POISSON', 'DIXON_COLES'];
         const field =
           s.market === 'MATCH_RESULT' ? 'matchResult' : 'overUnder25';
-        const vs = Object.fromEntries(
-          vsModels.map((m) => [
-            m,
-            {
-              modelLogLoss: mean(
-                ids.map((id) => scoredBy[m].get(id)![field]!.logLoss),
-              ),
-              paired: comparePaired(
-                ids.map((id) => ({
-                  block: blockOf.get(id)!,
-                  lossA: scoredBy[m].get(id)![field]!.logLoss,
-                  lossB: marketLoss.get(id)!,
-                })),
-              ),
-            },
-          ]),
-        );
-        return {
-          operator: s.operator,
-          market: s.market,
-          phase: s.phase,
-          count: ids.length,
-          invalid,
-          marketLogLoss: mean(ids.map((id) => marketLoss.get(id)!)),
-          vs,
-        };
+        return MARGIN_METHODS.map((method) => {
+          const marketLoss = lossByMethod.get(method)!;
+          const ids = [...marketLoss.keys()].sort();
+          const vs = Object.fromEntries(
+            vsModels.map((m) => [
+              m,
+              {
+                modelLogLoss: mean(
+                  ids.map((id) => scoredBy[m].get(id)![field]!.logLoss),
+                ),
+                paired: comparePaired(
+                  ids.map((id) => ({
+                    block: blockOf.get(id)!,
+                    lossA: scoredBy[m].get(id)![field]!.logLoss,
+                    lossB: marketLoss.get(id)!,
+                  })),
+                ),
+              },
+            ]),
+          );
+          const both = ids.filter((id) => reference.has(id));
+          return {
+            operator: s.operator,
+            market: s.market,
+            phase: s.phase,
+            method,
+            count: ids.length,
+            invalid: invalidByMethod.get(method)!,
+            marketLogLoss: mean(ids.map((id) => marketLoss.get(id)!)),
+            vsMultiplicative:
+              method === 'MULTIPLICATIVE'
+                ? null
+                : comparePaired(
+                    both.map((id) => ({
+                      block: blockOf.get(id)!,
+                      lossA: marketLoss.get(id)!,
+                      lossB: reference.get(id)!,
+                    })),
+                  ),
+            vs,
+          };
+        });
       });
+
+    // Consensus rows: validation + test seasons, every model valid and gated like the perimeter.
+    const marketRef = (
+      id: string,
+      code: string,
+      market: 'MATCH_RESULT' | 'OVER_UNDER_2_5',
+    ) => {
+      const q = (leagues.get(code)!.quotes.get(id) ?? []).find(
+        (x) =>
+          x.operator === CONSENSUS_MARKET_SERIES.operator &&
+          x.market === market &&
+          x.phase === CONSENSUS_MARKET_SERIES.phase,
+      );
+      if (!q) return null;
+      const outcomes =
+        market === 'MATCH_RESULT'
+          ? ['HOME_WIN', 'DRAW', 'AWAY_WIN']
+          : ['OVER', 'UNDER'];
+      const ref = removeMargin(
+        CONSENSUS_MARKET_SERIES.marginMethod,
+        outcomes.map((o) => q.prices[o]),
+        outcomes.length,
+      );
+      return ref.ok ? ref.value.probabilities : null;
+    };
+    const consensusRows: ConsensusRow[] = [];
+    for (const [id, { code, row: p }] of pIdx) {
+      const d = dcIdx.get(id)?.row;
+      const e = eloIdx.get(id)?.row;
+      const split = validation.has(p.seasonLabel)
+        ? 'VALIDATION'
+        : test.has(p.seasonLabel)
+          ? 'TEST'
+          : null;
+      if (
+        !split ||
+        !d?.dixonColes ||
+        !e ||
+        p.minEffectiveMatches < minN ||
+        d.minEffectiveMatches < minN
+      )
+        continue;
+      consensusRows.push({
+        id,
+        competition: code,
+        split,
+        block: weekBlock(p.kickoffAt),
+        homeGoals: p.homeGoals,
+        awayGoals: p.awayGoals,
+        poisson: p.poisson,
+        dixonColes: d.dixonColes,
+        elo: e.probabilities,
+        marketMatchResult: marketRef(id, code, 'MATCH_RESULT'),
+        marketOverUnder25: marketRef(id, code, 'OVER_UNDER_2_5'),
+      });
+    }
+    consensusRows.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const consensus = evaluateConsensus(consensusRows);
+    for (const [id, c] of consensus.predictions) {
+      const { code, row } = pIdx.get(id)!;
+      if (c.independent)
+        persistRows.CONSENSUS_INDEPENDENT.push(
+          toRecord(row, scope(code), c.independent),
+        );
+      if (c.consensus)
+        persistRows.CONSENSUS_WITH_MARKET.push(
+          toRecord(row, scope(code), c.consensus),
+        );
+    }
 
     // Effective sample size trade-off (selected Poisson, test seasons, all admissible rows).
     const testPoisson = [...pIdx.values()].filter(({ row }) =>
@@ -885,10 +1144,12 @@ export async function compareModels(deps: {
       principal: h === config.primaryHorizonMinutes,
       perimeter: perimeterIds.length,
       eloSkipped,
+      dualTemporalSkipped: dualSkipped,
       byCompetition,
       overall,
       paired,
       market,
+      consensus: consensus.report,
       effectiveSampleSize,
       promotedPriorAblationTest,
       rho: {
@@ -919,10 +1180,11 @@ export async function compareModels(deps: {
       selections.map((s) => [horizonLabel(s.horizonMinutes), s[m].config]),
     );
   const modelSpecs: Record<
-    PredictionModel,
-    { modelVersion: string; config: unknown }
+    PersistedModel,
+    { family: PredictionModel; modelVersion: string; config: unknown }
   > = {
     POISSON: {
+      family: 'POISSON',
       modelVersion: POISSON_MODEL_VERSION,
       config: {
         model: 'POISSON',
@@ -932,6 +1194,7 @@ export async function compareModels(deps: {
       },
     },
     DIXON_COLES: {
+      family: 'DIXON_COLES',
       modelVersion: DIXON_COLES_VERSION,
       config: {
         model: 'DIXON_COLES',
@@ -942,6 +1205,7 @@ export async function compareModels(deps: {
       },
     },
     ELO: {
+      family: 'ELO',
       modelVersion: ELO_VERSION,
       config: {
         model: 'ELO',
@@ -953,10 +1217,42 @@ export async function compareModels(deps: {
         selectedByHorizon: selected('elo'),
       },
     },
+    CONSENSUS_INDEPENDENT: {
+      family: 'CONSENSUS_INDEPENDENT',
+      modelVersion: `${CONSENSUS_VERSION}-independent`,
+      config: {
+        model: 'CONSENSUS_INDEPENDENT',
+        archived: 'independentProbability (calibrated, without market)',
+        consensus: CONSENSUS_VERSION,
+        members: {
+          matchResult: ['POISSON', 'DIXON_COLES', 'ELO'],
+          overUnder25: ['POISSON', 'DIXON_COLES'],
+          btts: ['POISSON', 'DIXON_COLES'],
+        },
+        seasonsArchived: 'test',
+      },
+    },
+    CONSENSUS_WITH_MARKET: {
+      family: 'CONSENSUS_WITH_MARKET',
+      modelVersion: `${CONSENSUS_VERSION}-with-market`,
+      config: {
+        model: 'CONSENSUS_WITH_MARKET',
+        archived: 'consensusProbability (calibrated, with market)',
+        consensus: CONSENSUS_VERSION,
+        marketSeries: CONSENSUS_MARKET_SERIES,
+        members: {
+          matchResult: ['POISSON', 'DIXON_COLES', 'ELO', 'MARKET'],
+          overUnder25: ['POISSON', 'DIXON_COLES', 'MARKET'],
+          btts: 'INDEPENDENT (no market odds in the CSVs)',
+        },
+        seasonsArchived: 'test',
+      },
+    },
   };
   const manifests: Record<string, string> = {};
   const persisted: Record<string, { inserted: number; existing: number }> = {};
-  for (const model of ['POISSON', 'DIXON_COLES', 'ELO'] as const) {
+  const toPersist = new Set(deps.persistModels ?? PERSISTED_MODELS);
+  for (const model of PERSISTED_MODELS) {
     const spec = modelSpecs[model];
     const fullConfig = {
       comparison: COMPARISON_VERSION,
@@ -974,18 +1270,20 @@ export async function compareModels(deps: {
       hasher: deps.hasher,
     });
     manifests[model] = manifest.manifestSha256;
-    if (deps.persist === false) continue;
+    if (deps.persist === false || !toPersist.has(model)) continue;
     const manifestId = await deps.store.saveManifest(manifest);
     persisted[model] = await deps.store.savePredictions(
       manifestId,
       persistRows[model],
-      model,
+      spec.family,
     );
   }
 
   return {
     report: {
       version: COMPARISON_VERSION,
+      marginRemovalVersion: MARGIN_REMOVAL_VERSION,
+      dualTemporalVersion: DUAL_TEMPORAL_VERSION,
       engineVersion: deps.engineVersion,
       datasetSha256,
       configSha256,
@@ -1002,6 +1300,7 @@ export async function compareModels(deps: {
         'ESTIMATED_SIMULATION: estimated availability (kickoff + 150 min) and Europe/London kickoff assumption.',
         'Market references are provider-grouped, not timestamped: descriptive only. CLV is null.',
         'Dixon-Coles cannot change Over/Under 2.5 at fixed rates (tau preserves the low-score mass).',
+        'DUAL_TEMPORAL: long scale = champion; eta = 0 is the champion itself. Off-season shrinkage toward the mean (squad turnover) is not implemented: no squad data.',
       ],
     },
     rhoTraces,

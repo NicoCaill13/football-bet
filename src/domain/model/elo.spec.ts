@@ -93,6 +93,35 @@ describe('EloRunner', () => {
     expect(incremental.pairs).toEqual(full.pairs);
   });
 
+  it('applies an event of k copies like k identical events in a row', () => {
+    const copied = new EloRunner(config, [
+      { ...ev('m1', 'A', 'B', 2, 1, at(1)), copies: 3 },
+      ev('m2', 'B', 'C', 0, 0, at(2)),
+    ]);
+    const duplicated = new EloRunner(config, [
+      ev('m1', 'A', 'B', 2, 1, at(1)),
+      ev('m1', 'A', 'B', 2, 1, at(1)),
+      ev('m1', 'A', 'B', 2, 1, at(1)),
+      ev('m2', 'B', 'C', 0, 0, at(2)),
+    ]);
+    copied.advanceTo(at(3));
+    duplicated.advanceTo(at(3));
+    expect(copied.snapshot()).toEqual(duplicated.snapshot());
+    expect(copied.pairs).toEqual(duplicated.pairs);
+    // One event applied, three updates.
+    expect(copied.appliedCount).toBe(2);
+    expect(copied.pairs).toHaveLength(4);
+  });
+
+  it('refuses a non-integer or non-positive number of copies', () => {
+    for (const copies of [0, 1.5]) {
+      const r = new EloRunner(config, [
+        { ...ev('m1', 'A', 'B', 1, 0, at(1)), copies },
+      ]);
+      expect(() => r.advanceTo(at(2))).toThrow(RangeError);
+    }
+  });
+
   it('refuses to go back in time', () => {
     const r = new EloRunner(config, []);
     r.advanceTo(at(5));

@@ -155,6 +155,10 @@ enum ModelFamily {
   DIXON_COLES
   ELO
   MARKET_REFERENCE
+  /// Stage 2 (spec 9.1): calibrated consensus without market (independentProbability).
+  CONSENSUS_INDEPENDENT
+  /// Stage 2 (spec 9.1): calibrated consensus with market (consensusProbability).
+  CONSENSUS_WITH_MARKET
 }
 
 // ---------------------------------------------------------------------------------------------

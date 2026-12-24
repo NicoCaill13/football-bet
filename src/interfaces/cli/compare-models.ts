@@ -12,7 +12,35 @@ import {
   PrismaMarketDataSource,
   PrismaPredictionStore,
 } from '../../infrastructure/persistence/prisma-backtest-store';
-import { gitEngineVersion } from '../../infrastructure/version/git-engine-version';
+import { PredictionModel } from '../../application/ports/backtest-store';
+import {
+  cleanEngineVersion,
+  gitEngineVersion,
+} from '../../infrastructure/version/git-engine-version';
+
+const PERSISTABLE: readonly PredictionModel[] = [
+  'POISSON',
+  'DIXON_COLES',
+  'ELO',
+  'CONSENSUS_INDEPENDENT',
+  'CONSENSUS_WITH_MARKET',
+];
+
+/** Comma-separated model families to persist; unknown names are refused. */
+function parsePersistModels(
+  raw: string | undefined,
+): PredictionModel[] | undefined {
+  if (raw === undefined) return undefined;
+  const names = raw.split(',').map((x) => x.trim());
+  const unknown = names.filter(
+    (n) => !PERSISTABLE.includes(n as PredictionModel),
+  );
+  if (unknown.length > 0 || names.length === 0)
+    throw new Error(
+      `--persist-models: unknown family ${unknown.join(', ')} (allowed: ${PERSISTABLE.join(', ')}).`,
+    );
+  return names as PredictionModel[];
+}
 
 const f = (v: number | null | undefined, d = 4) =>
   v === null || v === undefined ? 'null' : v.toFixed(d);
@@ -36,6 +64,15 @@ function print(r: ComparisonReport): void {
     console.log(
       `  validation perimeter: goal=${s.validationPerimeter.goal} elo=${s.validationPerimeter.elo} | Elo grid calibration skips=${s.eloGridCalibrationSkips}`,
     );
+    const dual = s.dualTemporal.grid
+      .map(
+        (g) =>
+          `${(g.config as { shortHalfLifeDays: number }).shortHalfLifeDays}d/eta=${(g.config as { eta: number }).eta}:${f(g.criterion, 5)}`,
+      )
+      .join(' ');
+    console.log(
+      `  dual time scale: selected ${JSON.stringify(s.dualTemporal.config)} on ${s.dualTemporal.validationPerimeter} validation matches | ${dual}`,
+    );
   }
   for (const h of r.horizons) {
     console.log('');
@@ -57,6 +94,23 @@ function print(r: ComparisonReport): void {
         `  ALL  ${m.padEnd(17)} n=${String(s.count).padEnd(5)} ${ll(s)}`,
       );
     }
+    for (const c of h.consensus.markets) {
+      for (const fit of c.fits)
+        console.log(
+          `  consensus ${c.market}/${fit.kind} n_val=${fit.validationCount} weights=${JSON.stringify(fit.weights)} calibration=${JSON.stringify(fit.calibration)}${fit.error ? ` error=${fit.error}` : ''}`,
+        );
+      const o = c.overall;
+      console.log(
+        `  consensus ${c.market} test n=${c.testCount.independent} (with market ${c.testCount.withMarket}) ` +
+          Object.entries(o)
+            .map(([v, m]) => `${v}=${f(m!.logLoss)}`)
+            .join(' '),
+      );
+      for (const [k, p] of Object.entries(c.paired))
+        console.log(
+          `    paired ${k.padEnd(36)} mean=${f(p.meanDifference, 5)} z=${f(p.z, 2)}`,
+        );
+    }
     for (const [k, p] of Object.entries(h.paired)) {
       console.log(
         `  paired ${k.padEnd(30)} mean=${f(p.meanDifference, 5)} se=${f(p.standardError, 5)} z=${f(p.z, 2)}`,
@@ -66,8 +120,12 @@ function print(r: ComparisonReport): void {
       const vs = Object.entries(m.vs)
         .map(([k, v]) => `${k}=${f(v.modelLogLoss)} (z=${f(v.paired.z, 2)})`)
         .join(' ');
+      const ref =
+        m.vsMultiplicative === null
+          ? ''
+          : ` vsMult=${f(m.vsMultiplicative.meanDifference, 5)} (z=${f(m.vsMultiplicative.z, 2)})`;
       console.log(
-        `  market ${m.operator}/${m.market}/${m.phase} n=${m.count} invalid=${m.invalid} market=${f(m.marketLogLoss)} ${vs}`,
+        `  market ${m.operator}/${m.market}/${m.phase}/${m.method} n=${m.count} invalid=${m.invalid} market=${f(m.marketLogLoss)}${ref} ${vs}`,
       );
     }
     for (const e of h.effectiveSampleSize) {
@@ -99,8 +157,16 @@ async function main(): Promise<void> {
       report: { type: 'string' },
       'rho-trace': { type: 'string' },
       'no-persist': { type: 'boolean', default: false },
+      'persist-models': { type: 'string' },
+      'allow-dirty': { type: 'boolean', default: false },
     },
   });
+  const persist = !values['no-persist'];
+  const persistModels = parsePersistModels(values['persist-models']);
+  // Persisted manifests are immutable: they must point to a commit that reproduces them.
+  const engineVersion = persist
+    ? cleanEngineVersion(values['allow-dirty'] ?? false)
+    : gitEngineVersion();
   const prisma = new PrismaClient();
   try {
     const { report, rhoTraces } = await compareModels({
@@ -108,8 +174,9 @@ async function main(): Promise<void> {
       markets: new PrismaMarketDataSource(prisma),
       store: new PrismaPredictionStore(prisma),
       hasher: new Sha256Hasher(),
-      engineVersion: gitEngineVersion(),
-      persist: !values['no-persist'],
+      engineVersion,
+      persist,
+      ...(persistModels ? { persistModels } : {}),
       onProgress: (m) => process.stderr.write(`${m}\n`),
     });
     print(report);
