@@ -9,6 +9,7 @@ import { verifyNews } from '../../application/news/verify-news';
 import { parseInstant, toIso } from '../../domain/shared/instant';
 import { FileNewsTextStore } from '../../infrastructure/news/file-news-text-store';
 import { PrismaNewsStore } from '../../infrastructure/news/prisma-news-store';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `News archive, observation only: never read by predictions, backtests or restitution.
   engine:news-deposit -- --find-team "<club name or part of it, whole words>"
@@ -59,9 +60,7 @@ async function main(): Promise<void> {
     process.exitCode = values.help ? 0 : 2;
     return;
   }
-  if (!process.env.ENGINE_DATABASE_URL) {
-    throw new Error('ENGINE_DATABASE_URL is required.');
-  }
+  requireDatabaseUrl();
   const textStore = () => {
     if (!values.store) throw new Error('--store <dir> is required.');
     return new FileNewsTextStore(values.store);

@@ -17,6 +17,7 @@ import { PrismaSyncStatusReader } from '../../infrastructure/persistence/prisma-
 import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import { cleanEngineVersion } from '../../infrastructure/version/git-engine-version';
 import { resourceReport } from './resource-report';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: predict-upcoming [--report <file.json>]
 Champion Poisson (half-life 365 days, nu = 0.01, N_eff >= 8) for confirmed fixtures of L1, LL,
@@ -61,9 +62,7 @@ async function main(): Promise<void> {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
-  if (!process.env.ENGINE_DATABASE_URL) {
-    throw new Error('ENGINE_DATABASE_URL is required.');
-  }
+  requireDatabaseUrl();
   const engineVersion = cleanEngineVersion(false);
   const prisma = new PrismaClient();
   try {

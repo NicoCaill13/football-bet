@@ -8,6 +8,7 @@ import {
 } from '../../application/prediction/restitute-predictions';
 import { PrismaPublicationReader } from '../../infrastructure/persistence/prisma-publication-store';
 import { resourceReport } from './resource-report';
+import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: report [--days 8] [--lookback-days 1] [--report <file.json>]
 Restitution of published pre-match predictions (CLI only, no HTTP server). Every read rechecks
@@ -58,9 +59,7 @@ async function main(): Promise<void> {
   if (!(windowDays > 0) || !(lookbackDays >= 0)) {
     throw new Error('--days must be > 0 and --lookback-days >= 0.');
   }
-  if (!process.env.ENGINE_DATABASE_URL) {
-    throw new Error('ENGINE_DATABASE_URL is required.');
-  }
+  requireDatabaseUrl();
   const prisma = new PrismaClient();
   try {
     const report = await restitutePredictions({
