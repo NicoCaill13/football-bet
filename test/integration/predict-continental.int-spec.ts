@@ -1,9 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PrismaClient } from '.prisma/engine-client';
+import { depositNews } from '../../src/application/news/deposit-news';
 import { predictContinentalUpcoming } from '../../src/application/prediction/predict-continental-upcoming';
+import { predictUpcoming } from '../../src/application/prediction/predict-upcoming';
 import { restitutePredictions } from '../../src/application/prediction/restitute-predictions';
 import { CONTINENTAL_FIT_VERSION } from '../../src/domain/model/continental-fit';
 import { Instant } from '../../src/domain/shared/instant';
+import { FileNewsTextStore } from '../../src/infrastructure/news/file-news-text-store';
+import { PrismaNewsStore } from '../../src/infrastructure/news/prisma-news-store';
 import {
   PrismaBacktestDataSource,
   PrismaPredictionStore,
@@ -121,23 +128,26 @@ describe('predict-continental-upcoming (integration, synthetic leagues and cup)'
     )[0];
 
   /** `decisionAt` replaces only the T of the run, never the clock used at publication. */
-  const run = (decisionAt?: number) => {
+  const runDeps = (decisionAt?: number) => {
     const publications = new PrismaPublicationStore(prisma);
     if (decisionAt !== undefined) {
       jest
         .spyOn(publications, 'databaseNow')
         .mockResolvedValue(decisionAt as Instant);
     }
-    return predictContinentalUpcoming({
+    return {
       source: new PrismaBacktestDataSource(prisma),
       predictions: new PrismaPredictionStore(prisma),
       publications,
       hasher: {
-        sha256: (t) => createHash('sha256').update(t, 'utf8').digest('hex'),
+        sha256: (t: string) =>
+          createHash('sha256').update(t, 'utf8').digest('hex'),
       },
       engineVersion: 'test-engine',
-    });
+    };
   };
+  const run = (decisionAt?: number) =>
+    predictContinentalUpcoming(runDeps(decisionAt));
 
   beforeAll(async () => {
     prisma = createTestClient();
@@ -311,5 +321,111 @@ describe('predict-continental-upcoming (integration, synthetic leagues and cup)'
     expect(await prisma.prediction.count({ where: { matchId: locked } })).toBe(
       0,
     );
+  });
+
+  it('gives the same Big Five and UCL output without news, with news, and with contradictory news', async () => {
+    const now = await dbNow();
+    const season = await prisma.season.create({
+      data: {
+        competition: { connect: { code: 'L1' } },
+        label: '2027-2028',
+        startsOn: new Date('2027-07-01'),
+        endsOn: new Date('2028-06-30'),
+      },
+    });
+    await store([
+      {
+        seasonId: season.id,
+        stageCode: 'REGULAR_SEASON',
+        home: 'L1-1',
+        away: 'L1-2',
+        kickoff: now + 2 * DAY,
+        goals: null,
+      },
+    ]);
+    const decisionAt = await dbNow();
+
+    /** Everything a run decides, stores and restitutes, without random identifiers. */
+    const observe = async () => {
+      // TRUNCATE bypasses the immutability triggers (test database only).
+      await prisma.$executeRaw`TRUNCATE "Prediction", "ExperimentManifest" CASCADE`;
+      const bigFive = await predictUpcoming(runDeps(decisionAt));
+      const ucl = await run(decisionAt);
+      const stored = await prisma.prediction.findMany({
+        include: {
+          manifest: true,
+          matchResult: true,
+          overUnder25: true,
+          btts: true,
+        },
+        orderBy: [{ matchId: 'asc' }, { model: 'asc' }],
+      });
+      const restituted = await restitutePredictions({
+        reader: new PrismaPublicationReader(prisma),
+        windowDays: 8,
+        lookbackDays: 1,
+        lockBeforeKickoffMinutes: 5,
+      });
+      const generated = new Set([
+        'id',
+        'manifestId',
+        'predictionId',
+        'createdAt',
+        'publishedAt',
+        'checkedAt',
+        'from',
+        'to',
+      ]);
+      return JSON.parse(
+        JSON.stringify({ bigFive, ucl, stored, restituted }, (key, value) =>
+          generated.has(key) ? undefined : value,
+        ),
+      );
+    };
+
+    const directory = await mkdtemp(join(tmpdir(), 'news-isolation-'));
+    const deposit = async (club: string, text: string) => {
+      const result = await depositNews({
+        store: new PrismaNewsStore(prisma),
+        texts: new FileNewsTextStore(directory),
+        bytes: Buffer.from(text),
+        confirmed: true,
+        raw: {
+          team: teamIds.get(club),
+          url: 'https://club.example/news',
+          publishedAt: new Date(now - 60 * MINUTE).toISOString(),
+          language: 'en',
+          source: 'CLUB_STATEMENT',
+          rights: 'OWN_NOTE',
+        },
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        value: { outcome: 'DEPOSITED' },
+      });
+    };
+    try {
+      const without = await observe();
+      expect(without.bigFive.competitions[0]).toMatchObject({ published: 1 });
+      expect(without.ucl.competitions[0]).toMatchObject({
+        published: 1,
+        skipped: { CONTEXT_LEAGUE_NOT_OPEN: 1, LEAGUE_NOT_COVERED: 1 },
+      });
+
+      await deposit('L1-1', 'Out: John Smith, Paul Brown, Mark Green.');
+      await deposit('LL-2', 'Adam White is suspended.');
+      expect(await prisma.newsEvent.count()).toBe(4);
+      expect(await observe()).toEqual(without);
+
+      await deposit(
+        'L1-1',
+        'John Smith is available. Paul Brown is available.',
+      );
+      await deposit('LL-2', 'Adam White is available.');
+      expect(await prisma.newsEvent.count()).toBe(7);
+      expect(await observe()).toEqual(without);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });

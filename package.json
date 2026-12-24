@@ -31,6 +31,10 @@
         "engine:bootstrap": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/bootstrap.ts",
         "engine:simulate": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/simulate.ts",
         "engine:evaluate-ucl": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/evaluate-ucl.ts",
+        "engine:news-deposit": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/news.ts deposit",
+        "engine:news-verify": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/news.ts verify",
+        "engine:news-remove": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/news.ts remove",
+        "engine:news-report": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/interfaces/cli/news.ts report",
         "test:integration": "jest -c jest.integration.config.ts"
     },
     "dependencies": {
