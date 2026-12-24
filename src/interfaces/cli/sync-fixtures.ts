@@ -13,6 +13,7 @@ import { FootballDataOrgFixtureSource } from '../../infrastructure/football-data
 import { PrismaHistoryStore } from '../../infrastructure/persistence/prisma-history-store';
 import { resourceReport } from './resource-report';
 import { requireDatabaseUrl } from './require-database-url';
+import { tally } from '../../domain/shared/tally';
 
 const USAGE = `Usage: sync-fixtures [--competitions FL1,PD,PL,SA,BL1,CL,PPL,DED] [--seasons 2026] [--report <file.json>]
 Pre-match calendars and finished results from football-data.org (free tier, no live endpoint).
@@ -79,7 +80,7 @@ async function main(): Promise<void> {
     );
     for (const b of report.batches) {
       const codes: Record<string, number> = {};
-      for (const a of b.anomalies) codes[a.code] = (codes[a.code] ?? 0) + 1;
+      for (const a of b.anomalies) tally(codes, a.code);
       out(
         [
           b.requestPath.split('?')[0].padEnd(50),

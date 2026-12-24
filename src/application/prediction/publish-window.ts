@@ -10,6 +10,7 @@ import { AvailabilityMode } from '../../domain/temporal/availability';
 import { PublicationPolicy } from '../../domain/temporal/publication';
 import { LeagueDataset } from '../ports/backtest-store';
 import { PublicationStore } from '../ports/publication-store';
+import { tally } from '../../domain/shared/tally';
 
 export interface CompetitionRun {
   readonly competitionCode: string;
@@ -44,9 +45,7 @@ export async function publishWindow(input: {
 }): Promise<CompetitionRun> {
   const { dataset, decisionAt, windowEndAt, config } = input;
   const skipped: Record<string, number> = {};
-  const skip = (reason: string) => {
-    skipped[reason] = (skipped[reason] ?? 0) + 1;
-  };
+  const skip = (reason: string) => tally(skipped, reason);
   let published = 0;
   let alreadyPublished = 0;
   const targets = dataset.records

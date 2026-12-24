@@ -1,6 +1,5 @@
 import { blendStrengths } from '../../domain/model/dual-temporal';
 import {
-  decisionFor,
   informationAt,
   LeagueMatchRecord,
   LeagueTimeline,
@@ -16,7 +15,8 @@ import {
   MarketProbabilities,
   poissonScoreMatrix,
 } from '../../domain/model/score-matrix';
-import { Instant } from '../../domain/shared/instant';
+import { tally } from '../../domain/shared/tally';
+import { EvaluatedMatch, evaluateSeasons } from '../forecast/evaluated-rows';
 import { GoalModelConfig, xiOf } from './goal-models';
 
 /** One point of the dual time-scale grid; the long scale is the champion configuration. */
@@ -28,15 +28,7 @@ export interface DualTemporalVariant {
 export const variantKey = (v: DualTemporalVariant): string =>
   `${v.shortHalfLifeDays}|${v.eta}`;
 
-export interface DualTemporalRow {
-  readonly matchId: string;
-  readonly seasonLabel: string;
-  readonly kickoffAt: Instant;
-  readonly decisionAt: Instant;
-  readonly lockAt: Instant;
-  readonly scheduleVersionId: string;
-  readonly homeGoals: number;
-  readonly awayGoals: number;
+export interface DualTemporalRow extends EvaluatedMatch {
   /** Gate: min over the two teams of N_eff in the LONG fit (same rule as the champion). */
   readonly minEffectiveMatches: number;
   /** Reported only: N_eff of the short fit is mechanically lower and does not gate. */
@@ -84,25 +76,17 @@ export function runDualTemporal(input: {
   ];
   const cache = new Map<string, FittedScales | null>();
   const skipped: Record<string, number> = {};
-  const skip = (reason: string) => {
-    skipped[reason] = (skipped[reason] ?? 0) + 1;
-  };
-  const rows = new Map<number, DualTemporalRow[]>();
-  const targets = input.records
-    .filter((r) => input.seasons.has(r.seasonLabel))
-    .sort((a, b) => (a.matchId < b.matchId ? -1 : 1));
-
-  for (const horizon of input.horizonsMinutes) {
-    const out: DualTemporalRow[] = [];
-    for (const target of targets) {
-      const decision = decisionFor(target, horizon, timeline.mode);
-      if (!decision.ok) {
-        skip(decision.reason);
-        continue;
-      }
+  const skip = (reason: string) => tally(skipped, reason);
+  const rows = evaluateSeasons({
+    records: input.records,
+    seasons: input.seasons,
+    horizonsMinutes: input.horizonsMinutes,
+    mode: timeline.mode,
+    onSkip: skip,
+    forecast: (target, decisionAt) => {
       // The information-set key does not depend on the decay: one key for every scale.
       const infoOf = (xiPerDay: number) =>
-        informationAt(timeline, target, decision.decisionAt, {
+        informationAt(timeline, target, decisionAt, {
           xiPerDay,
           nu: input.long.nu,
         });
@@ -112,55 +96,31 @@ export function runDualTemporal(input: {
         entry = fitScales(scales, infoOf, skip);
         cache.set(key, entry);
       }
-      if (!entry) {
-        skip('FIT_FAILED');
-        continue;
-      }
+      if (!entry) return 'FIT_FAILED';
       const { teamIds } = entry;
       const h = teamIds.indexOf(target.homeTeamId);
       const a = teamIds.indexOf(target.awayTeamId);
-      const result = target.result;
-      if (h < 0 || a < 0 || !result) {
-        skip('TEAM_NOT_IN_FIT');
-        continue;
-      }
+      if (h < 0 || a < 0) return 'TEAM_NOT_IN_FIT';
       const long = entry.fits.get('LONG')!;
       const variants = new Map<string, MarketProbabilities>();
       let minShort = Infinity;
-      let matrixError: string | null = null;
       for (const v of input.variants) {
         const short = entry.fits.get(`SHORT_${v.shortHalfLifeDays}`)!;
         const sn = short.diagnostics.effectiveMatches;
         minShort = Math.min(minShort, sn[h], sn[a]);
         const rates = expectedGoals(blendStrengths(long, short, v.eta), h, a);
         const matrix = poissonScoreMatrix(rates.home, rates.away);
-        if (!matrix.ok) {
-          matrixError = matrix.error;
-          break;
-        }
+        if (!matrix.ok) return matrix.error;
         variants.set(variantKey(v), extractMarkets(matrix.value));
       }
-      if (matrixError) {
-        skip(matrixError);
-        continue;
-      }
       const ln = long.diagnostics.effectiveMatches;
-      out.push({
-        matchId: target.matchId,
-        seasonLabel: target.seasonLabel,
-        kickoffAt: target.schedule.scheduledKickoffAt,
-        decisionAt: decision.decisionAt,
-        lockAt: decision.lockAt,
-        scheduleVersionId: target.schedule.versionId,
-        homeGoals: result.homeGoals,
-        awayGoals: result.awayGoals,
+      return {
         minEffectiveMatches: Math.min(ln[h], ln[a]),
         minEffectiveMatchesShort: minShort,
         variants,
-      });
-    }
-    rows.set(horizon, out);
-  }
+      };
+    },
+  });
   return { rows, diagnostics: { informationSets: cache.size, skipped } };
 }
 
