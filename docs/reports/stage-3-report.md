@@ -235,7 +235,7 @@ L'issue #13 est fermée depuis le 24 décembre 2026, 15 h 08 UTC, juste après l
 - actualités : collecte RSS et extraction par LLM ;
 - repos et congestion.
 
-La V1.0 à huit compétitions n'est donc pas complète. `docs/spec-v1.md` n'a pas été modifiée et décrit toujours ce périmètre initial.
+La V1.0 à huit compétitions n'est donc pas complète. `docs/spec-v1.md` décrit toujours la cible initiale, avec une note de périmètre en tête.
 
 ## 12. Archives et reproduction
 
