@@ -20,7 +20,7 @@ import { Sha256Hasher } from '../../infrastructure/hashing/sha256-hasher';
 import { PrismaLeagueDataSource } from '../../infrastructure/persistence/prisma-backtest-store';
 import { cleanEngineVersion } from '../../infrastructure/version/git-engine-version';
 import { resourceReport } from './resource-report';
-import { runCli, withPrisma, writeJsonReport } from './cli';
+import { positiveInteger, runCli, withPrisma, writeJsonReport } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 
 const USAGE = `Usage: bootstrap --comparison <compare-report.json> [--draws 300] [--workers N] [--report <file.json>] [--allow-dirty]
@@ -47,6 +47,19 @@ async function main(): Promise<void> {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
+  const criterion = {
+    ...DEFAULT_BOOTSTRAP_CRITERION,
+    draws: positiveInteger(
+      '--draws',
+      values.draws,
+      DEFAULT_BOOTSTRAP_CRITERION.draws,
+    ),
+  };
+  const workers = positiveInteger(
+    '--workers',
+    values.workers,
+    Math.max(1, availableParallelism() - 1),
+  );
   requireDatabaseUrl();
   const allowDirty = values['allow-dirty'] ?? false;
   const engineVersion = cleanEngineVersion(allowDirty);
@@ -64,16 +77,6 @@ async function main(): Promise<void> {
       'The comparison report was not produced with the default configuration.',
     );
   }
-  const criterion = {
-    ...DEFAULT_BOOTSTRAP_CRITERION,
-    draws: values.draws
-      ? Number(values.draws)
-      : DEFAULT_BOOTSTRAP_CRITERION.draws,
-  };
-  const workers = Math.max(
-    1,
-    values.workers ? Number(values.workers) : availableParallelism() - 1,
-  );
   const frozen = frozenChoicesFromReport(comparison, {
     horizonMinutes: config.primaryHorizonMinutes,
     testSeasons: config.testSeasons,
