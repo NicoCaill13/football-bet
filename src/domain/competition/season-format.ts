@@ -5,7 +5,6 @@ import { CompetitionCode } from './competition-catalog';
  * Versioned formats of seasons synced from football-data.org history (spec 4.4). Competition-specific facts live here as data; consumers look
  * a season up and never branch on a competition code.
  */
-export const SEASON_FORMAT_VERSION = 'season-format-v2';
 
 /** ROUND_ROBIN: group or league phase. TWO_LEGGED: tie over two matches. SINGLE_MATCH: final. */
 export type StageKind = 'ROUND_ROBIN' | 'TWO_LEGGED' | 'SINGLE_MATCH';

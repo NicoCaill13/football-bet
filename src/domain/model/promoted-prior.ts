@@ -12,8 +12,6 @@ import { seasonStartYear } from '../history/season';
  * team-seasons the centre stays neutral. The fit centres and projects the prior (Q^T).
  */
 export const MIN_PROMOTIONS = 3;
-export const PROMOTED_PRIOR_VERSION = 'promoted-prior-goal-ratio-v1';
-
 export interface SeasonMatch {
   readonly seasonLabel: string;
   readonly homeTeamId: string;
