@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PrismaClient } from '.prisma/engine-client';
@@ -6,25 +6,10 @@ import { depositNews } from '../../src/application/news/deposit-news';
 import { removeNews } from '../../src/application/news/remove-news';
 import { FileNewsTextStore } from '../../src/infrastructure/news/file-news-text-store';
 import { PrismaNewsStore } from '../../src/infrastructure/news/prisma-news-store';
-import {
-  createTestClient,
-  requireTestDatabaseUrl,
-  truncateAll,
-} from './engine-test-db';
+import { createTestClient, truncateAll } from './engine-test-db';
 import { GitSandbox } from './git-sandbox';
+import { applyRestrictedRole, restrictedUrl } from './restricted-role';
 import { runCli } from './run-cli';
-
-const SQL = readFileSync(
-  join(__dirname, '../../docker/engine-db/roles/engine-app.sql'),
-  'utf8',
-);
-
-/** Same database, every session switched to the restricted role (no password needed). */
-function restrictedUrl(): string {
-  const url = new URL(requireTestDatabaseUrl());
-  url.searchParams.set('options', '-c role=engine_app');
-  return url.toString().replace(/\+/g, '%20');
-}
 
 describe('restricted engine role (integration)', () => {
   let owner: PrismaClient;
@@ -34,11 +19,7 @@ describe('restricted engine role (integration)', () => {
   beforeAll(async () => {
     owner = createTestClient();
     await truncateAll(owner);
-    // Applied twice: the script must be idempotent.
-    for (const statement of [...SQL.split(/;\n(?=\n|REVOKE|GRANT|--|ALTER)/)]) {
-      await owner.$executeRawUnsafe(statement);
-      await owner.$executeRawUnsafe(statement);
-    }
+    await applyRestrictedRole(owner);
     app = new PrismaClient({ datasourceUrl: restrictedUrl() });
   });
 
