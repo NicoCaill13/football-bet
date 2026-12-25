@@ -54,6 +54,26 @@ export const isOver25 = (homeGoals: number, awayGoals: number): boolean =>
 export const isBttsYes = (homeGoals: number, awayGoals: number): boolean =>
   homeGoals >= 1 && awayGoals >= 1;
 
+/** Share of each outcome among past scores: the naive forecast. NaN without any score. */
+export function outcomeFrequencies(
+  scores: readonly {
+    readonly homeGoals: number;
+    readonly awayGoals: number;
+  }[],
+): MarketProbabilities {
+  const share = (test: (h: number, a: number) => boolean) =>
+    scores.filter((s) => test(s.homeGoals, s.awayGoals)).length / scores.length;
+  return {
+    homeWin: share((h, a) => h > a),
+    draw: share((h, a) => h === a),
+    awayWin: share((h, a) => h < a),
+    over25: share(isOver25),
+    under25: share((h, a) => !isOver25(h, a)),
+    bttsYes: share(isBttsYes),
+    bttsNo: share((h, a) => !isBttsYes(h, a)),
+  };
+}
+
 export function scorePrediction(
   p: MarketProbabilities,
   homeGoals: number,

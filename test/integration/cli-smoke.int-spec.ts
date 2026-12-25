@@ -7,6 +7,7 @@ const CLIS: readonly (readonly [string, readonly string[]])[] = [
   ['backtest-poisson', []],
   ['bootstrap', ['--comparison', 'absent.json']],
   ['compare-models', []],
+  ['evaluate-published', []],
   ['evaluate-ucl', []],
   ['import-history', ['--coverage-only']],
   ['news', ['report']],
@@ -45,6 +46,7 @@ describe('engine CLIs (integration, empty database)', () => {
   );
 
   it.each<[string, readonly string[], string]>([
+    ['evaluate-published', [], 'No published prediction in this window.'],
     ['import-history', ['--coverage-only'], ''],
     ['news', ['report'], 'observationOnly'],
     ['report', [], 'Predictions {}'],

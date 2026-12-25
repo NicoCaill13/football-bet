@@ -18,7 +18,7 @@ import {
   NationalStrength,
   NationalStrengths,
 } from '../../domain/model/national-strengths';
-import { isBttsYes, isOver25 } from '../../domain/model/metrics';
+import { outcomeFrequencies } from '../../domain/model/metrics';
 import {
   extractMarkets,
   MarketProbabilities,
@@ -300,26 +300,11 @@ export function runContinental(input: {
       homeGoals: record.result!.homeGoals,
       awayGoals: record.result!.awayGoals,
       frequencies: outcomeFrequencies(
-        model.results.filter((r) => r.at <= decisionAt).map((r) => r.record),
+        model.results
+          .filter((r) => r.at <= decisionAt)
+          .map((r) => r.record.result!),
       ),
     });
   }
   return { rows, skips };
-}
-
-function outcomeFrequencies(
-  records: readonly LeagueMatchRecord[],
-): MarketProbabilities {
-  const share = (test: (h: number, a: number) => boolean) =>
-    records.filter((r) => test(r.result!.homeGoals, r.result!.awayGoals))
-      .length / records.length;
-  return {
-    homeWin: share((h, a) => h > a),
-    draw: share((h, a) => h === a),
-    awayWin: share((h, a) => h < a),
-    over25: share(isOver25),
-    under25: share((h, a) => !isOver25(h, a)),
-    bttsYes: share(isBttsYes),
-    bttsNo: share((h, a) => !isBttsYes(h, a)),
-  };
 }

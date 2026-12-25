@@ -123,6 +123,13 @@ export const FORECAST_LEAGUES: readonly string[] = Object.freeze(
   ),
 );
 
+/** Every competition with published forecasts, in catalog order. */
+export const FORECAST_COMPETITIONS: readonly string[] = Object.freeze(
+  COMPETITION_CATALOG.filter(
+    (c) => c.status === 'IN_PIPELINE' || c.status === 'CONTINENTAL_PIPELINE',
+  ).map((c) => c.code),
+);
+
 /** True for the leagues whose clubs may be forecast. */
 export const isForecastLeague = (code: string): boolean =>
   FORECAST_LEAGUES.includes(code);

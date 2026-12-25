@@ -34,6 +34,7 @@ Options après `--`, par exemple `npm run engine:report -- --days 8`.
 | `engine:sync-fixtures` | Synchronise calendriers et résultats terminés depuis football-data.org |
 | `engine:predict-upcoming` | Publie les prédictions pré-match des 8 prochains jours |
 | `engine:report` | Restitue les prédictions publiées, en lecture seule |
+| `engine:evaluate-published` | Compare les prédictions publiées aux résultats réels, en lecture seule |
 | `engine:backtest-poisson` | Backtest du modèle Poisson |
 | `engine:compare-models` | Compare les modèles et le consensus |
 | `engine:bootstrap` | Bootstrap temporel du consensus, en lecture seule |
@@ -66,6 +67,15 @@ Si un CRON est décidé :
 - définir un `PATH` qui contient `node`, `npm` et `docker`, et garder la sortie dans un journal hors du dépôt.
 
 **Jamais en CRON :** `--unlock-test`, les migrations, `engine:resolve-identities` et `engine:news-*`.
+
+## Évaluation des prédictions publiées
+
+`npm run engine:evaluate-published -- [--competitions PL,LL] [--from 2026-12-26] [--to 2027-02-01] [--report <fichier.json>]`
+
+- Retient la dernière prédiction pré-match de chaque match et la dernière version du résultat. Les matchs écartés sont comptés par motif, sans leurs probabilités.
+- Chaque modèle a son propre bloc : deux modèles ne sont jamais additionnés.
+- La référence est la fréquence des issues dans la même compétition, avec les seuls résultats connus avant la prédiction.
+- Aucun verdict sous 100 matchs ou 8 semaines. Une dérive est affichée et inscrite dans le rapport JSON (`driftDetected`), avec un code de sortie 0.
 
 ## Actualités, en observation seule
 
