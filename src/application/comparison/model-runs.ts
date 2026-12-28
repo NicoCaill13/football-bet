@@ -10,12 +10,8 @@ import {
   variantKey,
 } from './dual-temporal-model';
 import { EloRow, EloSkips, runElo } from './elo-model';
-import {
-  GoalModelConfig,
-  GoalRow,
-  GoalRunDiagnostics,
-  runGoalModels,
-} from './goal-models';
+import { GoalModelConfig } from '../forecast/goal-forecaster';
+import { GoalRow, GoalRunDiagnostics, runGoalModels } from './goal-models';
 
 export interface LeagueContext {
   readonly dataset: LeagueDataset;

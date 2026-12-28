@@ -1,3 +1,4 @@
+import { COMPETITION_CATALOG } from './competition-catalog';
 import { findSeasonFormat, SEASON_FORMATS } from './season-format';
 
 describe('season formats', () => {
@@ -33,6 +34,16 @@ describe('season formats', () => {
         'OBSERVED',
       );
     }
+  });
+
+  it('declares every context league, regular season included, never neutral', () => {
+    for (const { code } of COMPETITION_CATALOG.filter(
+      (c) => c.status === 'CONTEXT_ONLY',
+    ))
+      for (const year of [2023, 2024, 2025, 2026]) {
+        const format = findSeasonFormat(code, `${year}-${year + 1}`);
+        expect(format?.stages).toHaveProperty('REGULAR_SEASON');
+      }
   });
 
   it('knows no format for CSV leagues, blocked cups or undeclared seasons', () => {

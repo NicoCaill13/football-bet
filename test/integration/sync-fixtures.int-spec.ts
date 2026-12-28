@@ -500,6 +500,33 @@ describe('Champions League sync (integration, synthetic payloads)', () => {
     ]);
   });
 
+  it.each(['CL', 'PPL'])(
+    'refuses a %s season without a declared format, and stores nothing',
+    async (code) => {
+      const before = await prisma.match.count();
+      source.payload = {
+        matches: [
+          cup(
+            31,
+            2027,
+            'REGULAR_SEASON',
+            '2027-09-20T19:00:00Z',
+            ALPHA,
+            BETA,
+            regular(0, 0),
+          ),
+        ],
+      };
+      const report = await sync(2027, code);
+      expect(report.status).toBe('FAILED');
+      expect(report.batches[0]).toMatchObject({
+        failure: 'SEASON_NOT_DECLARED',
+        anomalies: [{ code: 'SEASON_NOT_DECLARED' }],
+      });
+      expect(await prisma.match.count()).toBe(before);
+    },
+  );
+
   it('loads only the requested cup seasons, with the neutral flag', async () => {
     const { records } = await new PrismaLeagueDataSource(prisma).loadLeague(
       'UCL',

@@ -1,5 +1,6 @@
 import { day, league } from '../../../test/support/synthetic-world';
 import { buildLeagueTimeline } from './information-set';
+import { Instant } from '../shared/instant';
 import { NationalStrengths } from './national-strengths';
 
 const clubs = (p: string) =>
@@ -46,6 +47,42 @@ describe('NationalStrengths', () => {
     };
     expect(leagueOf('2023-2024', 2023)).toBe('A');
     expect(leagueOf('2024-2025', 2024)).toBe('B');
+  });
+
+  it('reads a calendar-year league next to an autumn-spring one', () => {
+    // Second league: same clubs and scores as B, moved from August to March.
+    const shift = 150 * 86_400_000;
+    const calendarYear = leagues[1].timeline.results.map(({ record: r }) => ({
+      ...r,
+      schedule: {
+        ...r.schedule,
+        scheduledKickoffAt: (r.schedule.scheduledKickoffAt - shift) as Instant,
+        availableAt: (r.schedule.availableAt - shift) as Instant,
+      },
+      result: r.result && {
+        ...r.result,
+        availableAt: (r.result.availableAt - shift) as Instant,
+      },
+    }));
+    const s = new NationalStrengths(
+      [
+        leagues[0],
+        {
+          code: 'B',
+          timeline: buildLeagueTimeline(calendarYear, 'ESTIMATED_SIMULATION'),
+        },
+      ],
+      { xiPerDay: 0.0019, nu: 0.01, minimumEffectiveSampleSize: 3 },
+    );
+    // Autumn and spring decisions of the same continental season, both leagues known.
+    for (const d of [60, 200]) {
+      const league = (id: string) => {
+        const r = s.at(id, '2024-2025', day(2024, d));
+        return r.ok ? r.value.leagueCode : r.reason;
+      };
+      expect(league('a1')).toBe('A');
+      expect(league('b1')).toBe('B');
+    }
   });
 
   it('never invents a strength', () => {

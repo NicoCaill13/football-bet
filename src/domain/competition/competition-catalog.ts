@@ -6,7 +6,25 @@
  * not in code branching on these codes.
  */
 export type CompetitionCode =
-  'L1' | 'LL' | 'PL' | 'SA' | 'BUN' | 'UCL' | 'UEL' | 'UECL' | 'PPL' | 'DED';
+  | 'L1'
+  | 'LL'
+  | 'PL'
+  | 'SA'
+  | 'BUN'
+  | 'UCL'
+  | 'UEL'
+  | 'UECL'
+  | 'PPL'
+  | 'DED'
+  | 'BEL'
+  | 'TUR'
+  | 'GRE'
+  | 'AUT'
+  | 'NOR'
+  | 'UKR'
+  | 'CZE'
+  | 'AZE'
+  | 'SVK';
 
 export type CompetitionKind = 'DOMESTIC_LEAGUE' | 'CONTINENTAL_CLUB';
 
@@ -94,6 +112,61 @@ export const COMPETITION_CATALOG: readonly CompetitionDefinition[] =
       kind: 'DOMESTIC_LEAGUE',
       status: 'CONTEXT_ONLY',
     },
+    // Leagues of the other 2026-2027 UCL clubs. Not used by any published model.
+    {
+      code: 'BEL',
+      name: 'Belgian Pro League',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
+    {
+      code: 'TUR',
+      name: 'Süper Lig',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
+    {
+      code: 'GRE',
+      name: 'Super League Greece',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
+    {
+      code: 'AUT',
+      name: 'Austrian Bundesliga',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
+    {
+      code: 'NOR',
+      name: 'Eliteserien',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
+    {
+      code: 'UKR',
+      name: 'Ukrainian Premier League',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
+    {
+      code: 'CZE',
+      name: 'Czech First League',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
+    {
+      code: 'AZE',
+      name: 'Azerbaijan Premier League',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
+    {
+      code: 'SVK',
+      name: 'Slovak Super Liga',
+      kind: 'DOMESTIC_LEAGUE',
+      status: 'CONTEXT_ONLY',
+    },
   ] as const satisfies readonly CompetitionDefinition[]);
 
 export class CompetitionNotForecastableError extends Error {}
@@ -133,3 +206,9 @@ export const FORECAST_COMPETITIONS: readonly string[] = Object.freeze(
 /** True for the leagues whose clubs may be forecast. */
 export const isForecastLeague = (code: string): boolean =>
   FORECAST_LEAGUES.includes(code);
+
+/** True for the leagues stored only to estimate club strengths. */
+export const isContextOnly = (code: string): boolean =>
+  COMPETITION_CATALOG.some(
+    (c) => c.code === code && c.status === 'CONTEXT_ONLY',
+  );
