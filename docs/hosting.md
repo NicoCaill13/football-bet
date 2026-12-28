@@ -94,6 +94,6 @@ Un passage manqué est rattrapé au démarrage suivant. Au-delà d'une heure, le
 
 ## Mettre à jour
 
-- **Code :** rien à faire, l'image est récupérée avant chaque passage.
+- **Code :** rien à faire, l'image est récupérée avant chaque passage. Après un passage réussi, les images du moteur qu'elle a remplacées sont supprimées ; la base et les sauvegardes ne sont pas concernées.
 - **Fichiers du serveur** (`deploy/`, `scripts/`) : arrêter le minuteur, relancer `scripts/server-setup.sh <serveur>`, puis redémarrer le minuteur. Un passage peut partir aussitôt si un horaire est passé entre-temps.
 - **Migration :** autorisation et dump juste avant, puis depuis la machine de développement, par un tunnel SSH vers le port `55432` du serveur, avec le rôle `engine`.
