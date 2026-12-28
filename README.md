@@ -51,6 +51,8 @@ Rien n'est automatisé : chaque commande se lance à la main.
 
 - `engine:sync-fixtures` traite toutes les compétitions et garde les réponses valides. Si une seule est incomplète, la collecte est `FAILED` et le code de sortie vaut 1. Une réponse est incomplète si elle porte sur une autre saison, contient un match illisible ou en conflit d'identifiant, ou ne confirme pas l'horaire d'un match encore publiable. Si un match est retiré définitivement : [`docs/withdrawn-match.md`](docs/withdrawn-match.md).
 - `engine:predict-upcoming` refuse d'écrire si l'arbre Git contient un fichier modifié ou non suivi, ou si la dernière synchronisation football-data.org n'est pas à la fois `COMPLETED`, terminée depuis moins de 26 heures et complète pour la saison en cours.
+- `CONSENSUS_INDEPENDENT` est publié en dernier, pour les cinq championnats, **en observation** : Poisson reste la référence. S'il échoue, les prédictions Poisson et UCL sont gardées : avertissement, code de sortie 0 et champ `CONSENSUS_INDEPENDENT` à `FAILED` dans le rapport JSON.
+- Ses réglages sont figés, sans cotes. Ils ont été évalués jusqu'à 24 heures avant le match, pas à 8 jours.
 - Après une synchronisation partielle (`--competitions FL1`), relancer une synchronisation avec les options par défaut avant de prédire.
 
 ## Exploitation quotidienne
