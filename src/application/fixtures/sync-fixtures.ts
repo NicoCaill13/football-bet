@@ -357,8 +357,26 @@ async function applyBatch(
     startsOn: toCivil(batch.season.startDate),
     endsOn: toCivil(batch.season.endDate),
   });
+  const format = findSeasonFormat(competition.code, season);
+  const history = ctx.policy === 'HISTORY';
+  // Play-offs and other undeclared rounds are left out before the clubs are read: their clubs
+  // from another division must be neither queued nor affiliated to this one.
+  const observations = history
+    ? batch.observations.filter((o) => {
+        const imported = format
+          ? format.stages[o.stageCode] !== undefined
+          : o.stageCode === REGULAR_SEASON_STAGE;
+        if (!imported)
+          anomalies.push({
+            externalMatchId: o.externalMatchId,
+            code: 'STAGE_NOT_IMPORTED',
+            detail: o.stageCode,
+          });
+        return imported;
+      })
+    : batch.observations;
   // Stored state per stage (regular season for leagues; provider stages for cups).
-  const stages = [...new Set(batch.observations.map((o) => o.stageCode))];
+  const stages = [...new Set(observations.map((o) => o.stageCode))];
   const stateByStage = new Map<string, Map<string, StoredMatchState>>();
   for (const stage of stages) {
     stateByStage.set(
@@ -366,7 +384,7 @@ async function applyBatch(
       new Map(await uow.loadSeasonState(seasonId, stage)),
     );
   }
-  const teams = await resolveTeams(uow, batch, {
+  const teams = await resolveTeams(uow, observations, {
     providerId,
     artifactId,
     scope: { competition: competition.code, season },
@@ -379,21 +397,10 @@ async function applyBatch(
     await uow.ensureAffiliation(teamId, seasonId);
   }
 
-  const format = findSeasonFormat(competition.code, season);
-  const history = ctx.policy === 'HISTORY';
   const synced = new Set<MatchId>();
   const fixtures = new Set<string>();
-  for (const o of batch.observations) {
+  for (const o of observations) {
     const stage = format?.stages[o.stageCode];
-    if (history && !stage && (format || o.stageCode !== REGULAR_SEASON_STAGE)) {
-      // Play-offs and other rounds are reported, never mixed with the regular season.
-      anomalies.push({
-        externalMatchId: o.externalMatchId,
-        code: 'STAGE_NOT_IMPORTED',
-        detail: o.stageCode,
-      });
-      continue;
-    }
     if (format && !stage) {
       // A declared season never guesses the format of an undeclared stage.
       anomalies.push({
@@ -521,7 +528,7 @@ function unusableBatch(
 /** Teams by exact provider id mappings only; unresolved teams are queued with candidates. */
 async function resolveTeams(
   uow: HistoryUnitOfWork,
-  batch: FixtureBatch,
+  observations: readonly FixtureObservation[],
   ctx: {
     readonly providerId: ProviderId;
     readonly artifactId: ArtifactId;
@@ -537,7 +544,7 @@ async function resolveTeams(
   let queued = 0;
   let candidatesProposed = 0;
   const teams = new Map<string, { name: string; firstAt: Instant }>();
-  for (const o of batch.observations) {
+  for (const o of observations) {
     for (const t of [o.homeTeam, o.awayTeam]) {
       const known = teams.get(t.externalId);
       if (!known || o.kickoff.scheduledKickoffAt < known.firstAt) {
@@ -550,7 +557,7 @@ async function resolveTeams(
   }
   const evidence = new Map(
     proposeTeamCandidates(
-      batch.observations.flatMap((o) =>
+      observations.flatMap((o) =>
         o.result?.homeGoals != null && o.result.awayGoals != null
           ? [
               {
