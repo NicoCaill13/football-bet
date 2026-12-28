@@ -15,7 +15,7 @@ Pour ajouter un second disque plus tard : `ENGINE_BACKUP_COPY_DIR` ([`engine-bac
 | Réglage           | Valeur                                                                       |
 | ----------------- | ---------------------------------------------------------------------------- |
 | Type              | `t4g.medium` (Arm, 4 Go). Un passage utilise environ 770 Mo, plus PostgreSQL |
-| Région            | Paris, `eu-west-3`                                                           |
+| Région            | Irlande, `eu-west-1`                                                         |
 | Système           | Ubuntu LTS arm64, en UTC                                                     |
 | Disque            | gp3 chiffré, 20 Go, **conservé à la suppression de l'instance**              |
 | Protection        | Suppression de l'instance interdite, IMDSv2 obligatoire                      |
@@ -26,25 +26,15 @@ PostgreSQL reste sur `127.0.0.1`. Ajouter une alerte de budget au compte.
 
 ## Installation
 
-À faire une fois, avec Docker, le plugin Compose, Git et la version de Node de `.nvmrc`.
-
-1. Créer l'utilisateur et le clone, sur un commit fixe de `master` :
+1. Depuis la machine de développement, installer Docker, Node, l'utilisateur `engine`, le code et ses dépendances :
 
    ```bash
-   sudo timedatectl set-timezone UTC
-   sudo useradd --create-home --shell /bin/bash engine
-   sudo usermod -aG docker engine
-   sudo install -d -o engine -g engine /opt/football-bet
-   sudo install -d -o engine -g engine -m 700 /var/backups/football-bet
-   sudo -iu engine
-   git clone https://github.com/NicoCaill13/football-bet.git /opt/football-bet
-   cd /opt/football-bet
-   git checkout --detach <commit>
-   npm ci
-   npm run engine:prisma:generate
+   ssh <serveur> 'sudo bash -s -- <commit complet>' < scripts/server-setup.sh
    ```
 
-   Le groupe `docker` donne presque les droits `root` : ne rien faire tourner d'autre avec cet utilisateur.
+   Le script n'écrit aucun secret, ne démarre pas la base et n'active aucun minuteur. Il peut être relancé.
+
+   L'utilisateur `engine` est dans le groupe `docker`, ce qui donne presque les droits `root` : ne rien faire tourner d'autre avec lui.
 
 2. Créer `/opt/football-bet/.env`, en mode `600`. Les valeurs se saisissent sur le serveur, jamais ailleurs :
 
@@ -120,17 +110,12 @@ Un passage manqué est rattrapé au démarrage suivant. Au-delà d'une heure, le
 ## Changer de version
 
 ```bash
-sudo systemctl stop football-bet-engine.timer
-systemctl is-active football-bet-engine.service   # attendre « inactive »
-sudo -iu engine
-cd /opt/football-bet
-git fetch origin && git checkout --detach <commit>
-npm ci && npm run engine:prisma:generate
-git status --short                                # doit être vide
-exit
-sudo systemctl start football-bet-engine.timer
+ssh <serveur> 'sudo systemctl stop football-bet-engine.timer'
+ssh <serveur> 'sudo bash -s -- <commit complet>' < scripts/server-setup.sh
+ssh <serveur> 'sudo systemctl start football-bet-engine.timer'
 ```
 
+- Le script refuse d'agir si le minuteur ou un passage est actif, ou si le code du serveur a été modifié.
 - Une migration demande une autorisation, un dump juste avant, et le rôle `engine` au lieu de `engine_app`.
 - Si `deploy/systemd/` a changé, recopier les unités, puis `sudo systemctl daemon-reload`.
 - Le rattrapage peut lancer un passage dès le redémarrage du minuteur, si un horaire est passé entre-temps.
