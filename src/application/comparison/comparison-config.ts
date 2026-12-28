@@ -3,7 +3,7 @@ import {
   CHAMPION_GOAL_MODEL,
   MINIMUM_EFFECTIVE_SAMPLE_SIZE,
 } from '../models/champion';
-import { GoalModelConfig } from './goal-models';
+import { GoalModelConfig } from '../forecast/goal-forecaster';
 
 // v2: constant validation perimeter for grid selection, Elo skips reported.
 // v3: margin removal methods. v4: dual time-scale challenger (DUAL_TEMPORAL).

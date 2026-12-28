@@ -5,6 +5,7 @@ import {
 import { CONTINENTAL_FIT_VERSION } from '../../domain/model/continental-fit';
 import {
   buildLeagueTimeline,
+  collectedBy,
   LeagueMatchRecord,
 } from '../../domain/model/information-set';
 import { NationalStrengths } from '../../domain/model/national-strengths';
@@ -67,18 +68,6 @@ export const UCL_PREDICT_CONFIG: PredictContinentalConfig = Object.freeze({
   variant: FROZEN_UCL_VARIANT,
   policy: DEFAULT_PREDICT_UPCOMING_CONFIG.policy,
 });
-
-/** What the system held at T: anything collected later is removed before any reconstruction. */
-function collectedBy(
-  records: readonly LeagueMatchRecord[],
-  at: Instant,
-): LeagueMatchRecord[] {
-  return records
-    .filter((r) => r.schedule.collectedAt <= at)
-    .map((r) =>
-      r.result && r.result.collectedAt > at ? { ...r, result: null } : r,
-    );
-}
 
 /**
  * Production run of the continental model, under its own manifest. T is the database clock.
