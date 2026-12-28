@@ -51,12 +51,32 @@ export function finishedFixtureId(item: unknown): string | null {
 }
 
 /** "Regular Season - 12" -> REGULAR_SEASON, "Relegation Round" -> RELEGATION_ROUND. */
-export const stageCodeOf = (round: string): string =>
+const baseStageOf = (round: string): string =>
   round
     .replace(/\s*-\s*\d+$/, '')
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, '_');
+
+/**
+ * League seasons where each pair of clubs meets four times, hence twice at the same home, by
+ * "<league>-<season>": number of rounds of the first double round-robin. The second one gets its
+ * own stage, since a stage holds one match per home and away pair. Seasons are listed once their
+ * number of clubs is checked; elsewhere a repeated pair is reported as DUPLICATE_FIXTURE.
+ */
+const FIRST_HALF_ROUNDS: Readonly<Record<string, number>> = {
+  '419-2023': 18,
+  '419-2024': 18,
+};
+
+export function stageCodeOf(round: string, leagueSeason: string): string {
+  const stage = baseStageOf(round);
+  const firstHalf = FIRST_HALF_ROUNDS[leagueSeason];
+  const number = Number(/-\s*(\d+)$/.exec(round)?.[1]);
+  return stage === 'REGULAR_SEASON' && number > firstHalf
+    ? 'REGULAR_SEASON_SECOND_HALF'
+    : stage;
+}
 
 export function mapFixtures(
   items: readonly unknown[],
@@ -130,7 +150,10 @@ function toObservation(
   const score = regulation ?? final;
   return {
     externalMatchId,
-    stageCode: stageCodeOf(league.round),
+    stageCode: stageCodeOf(
+      league.round,
+      `${expected.league}-${expected.season}`,
+    ),
     homeTeam,
     awayTeam,
     kickoff: {

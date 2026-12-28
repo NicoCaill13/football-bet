@@ -107,8 +107,21 @@ describe('API-Football fixture mapping', () => {
   });
 
   it('derives the stage from the round', () => {
-    expect(stageCodeOf('Regular Season - 34')).toBe('REGULAR_SEASON');
-    expect(stageCodeOf('Championship Round - 2')).toBe('CHAMPIONSHIP_ROUND');
-    expect(stageCodeOf('Relegation Round')).toBe('RELEGATION_ROUND');
+    expect(stageCodeOf('Regular Season - 34', '94-2023')).toBe(
+      'REGULAR_SEASON',
+    );
+    expect(stageCodeOf('Championship Round - 2', '94-2023')).toBe(
+      'CHAMPIONSHIP_ROUND',
+    );
+    expect(stageCodeOf('Relegation Round', '94-2023')).toBe('RELEGATION_ROUND');
+  });
+
+  it('splits a season where clubs meet twice at the same home', () => {
+    expect(stageCodeOf('Regular Season - 18', '419-2024')).toBe(
+      'REGULAR_SEASON',
+    );
+    expect(stageCodeOf('Regular Season - 19', '419-2024')).toBe(
+      'REGULAR_SEASON_SECOND_HALF',
+    );
   });
 });
