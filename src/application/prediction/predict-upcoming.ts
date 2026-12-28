@@ -132,6 +132,7 @@ export async function predictUpcoming(deps: {
         windowEndAt,
         config,
         publications: deps.publications,
+        model: 'POISSON',
         forecast,
       }),
     );

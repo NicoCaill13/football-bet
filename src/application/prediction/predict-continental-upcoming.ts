@@ -147,6 +147,7 @@ export async function predictContinentalUpcoming(deps: {
     windowEndAt,
     config,
     publications: deps.publications,
+    model: 'POISSON',
     forecast,
   });
   return {
