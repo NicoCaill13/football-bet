@@ -17,6 +17,12 @@ schedule version (ACTIVE); EXPIRED, SUPERSEDED and WITHDRAWN rows are listed wit
 Also prints fixture coverage, pending identities and process resources.
 Requires ENGINE_DATABASE_URL (loaded from .env). Read-only, no network call.`;
 
+/** Published next to the reference model, never instead of it. */
+const OBSERVATION_MODELS: ReadonlySet<string> = new Set([
+  'CONSENSUS_INDEPENDENT',
+]);
+const modelLabel = (model: string) =>
+  OBSERVATION_MODELS.has(model) ? `${model} (observation)` : model;
 const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
 const iso = (ms: number) =>
   new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
@@ -33,7 +39,7 @@ function line(r: RestitutedPrediction): string {
     iso(p.latestSchedule.scheduledKickoffAt),
     p.competitionCode.padEnd(4),
     `${p.homeTeam} - ${p.awayTeam}`.padEnd(44),
-    p.model.padEnd(7),
+    modelLabel(p.model).padEnd(35),
     r.status.padEnd(10),
     `lock ${iso(p.lockAt)}`,
     probs,
@@ -73,13 +79,15 @@ async function main(): Promise<void> {
     );
     console.log('Coverage (latest schedules kicking off in the window):');
     for (const c of report.coverage) {
-      const published = report.predictions.filter(
-        (p) =>
-          p.prediction.competitionCode === c.competitionCode &&
-          p.status === 'ACTIVE',
-      ).length;
+      const active: Record<string, number> = {};
+      for (const { prediction, status } of report.predictions)
+        if (
+          prediction.competitionCode === c.competitionCode &&
+          status === 'ACTIVE'
+        )
+          tally(active, modelLabel(prediction.model));
       console.log(
-        `  ${c.competitionCode.padEnd(4)} upcoming ${c.upcoming}, confirmed ${c.confirmed}, active predictions ${published}`,
+        `  ${c.competitionCode.padEnd(4)} upcoming ${c.upcoming}, confirmed ${c.confirmed}, active predictions ${JSON.stringify(active)}`,
       );
     }
     console.log(
