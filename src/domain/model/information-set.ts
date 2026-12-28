@@ -64,6 +64,18 @@ export function effectiveInstant(
     : t.availableAt;
 }
 
+/** What the system held at T: anything collected later is removed before any reconstruction. */
+export function collectedBy(
+  records: readonly LeagueMatchRecord[],
+  at: Instant,
+): LeagueMatchRecord[] {
+  return records
+    .filter((r) => r.schedule.collectedAt <= at)
+    .map((r) =>
+      r.result && r.result.collectedAt > at ? { ...r, result: null } : r,
+    );
+}
+
 interface Entry {
   readonly at: Instant;
   readonly record: LeagueMatchRecord;

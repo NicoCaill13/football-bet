@@ -1,0 +1,11 @@
+[Unit]
+Description=football-bet engine, twice a day
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 UTC
+OnCalendar=*-*-* 08:00:00 UTC
+# A run missed while the machine was off starts at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
