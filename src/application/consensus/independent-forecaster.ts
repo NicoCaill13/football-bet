@@ -2,12 +2,13 @@ import { applyCalibration } from '../../domain/consensus/output-calibration';
 import { mixProbabilities } from '../../domain/consensus/simplex-weights';
 import {
   buildLeagueTimeline,
+  collectedBy,
   LeagueMatchRecord,
 } from '../../domain/model/information-set';
 import { MarketProbabilities } from '../../domain/model/score-matrix';
 import { Instant } from '../../domain/shared/instant';
 import { AvailabilityMode } from '../../domain/temporal/availability';
-import { createEloForecaster } from '../forecast/elo-forecaster';
+import { createEloForecaster, EloPass } from '../forecast/elo-forecaster';
 import { createGoalForecaster } from '../forecast/goal-forecaster';
 import { MatchResultProbabilities } from '../ports/prediction-store';
 import {
@@ -36,7 +37,10 @@ export function createIndependentForecaster(input: {
     buildLeagueTimeline(records, mode),
     settings.goalModel,
   );
-  const elo = createEloForecaster(records, mode, settings.elo).pass();
+  const elo =
+    mode === 'PRODUCTION'
+      ? productionElo(records, settings)
+      : createEloForecaster(records, mode, settings.elo).pass();
   return (target, decisionAt) => {
     const goal = goals.forecast(target, decisionAt);
     if (typeof goal === 'string') return goal;
@@ -46,6 +50,31 @@ export function createIndependentForecaster(input: {
     const rating = elo(target, decisionAt);
     if (typeof rating === 'string') return rating;
     return combineMembers(settings, goal.poisson, goal.dixonColes, rating);
+  };
+}
+
+/**
+ * Elo depends on the order of the results. In PRODUCTION the usable instant of a result is its
+ * collection, and a whole history imported in one day would be replayed in no meaningful order.
+ * So the results collected by T are selected first, then replayed at the instant they became
+ * available, as in the evaluation.
+ */
+function productionElo(
+  records: readonly LeagueMatchRecord[],
+  settings: ConsensusSettings,
+): EloPass {
+  let current: { at: Instant; forecast: EloPass } | null = null;
+  return (target, decisionAt) => {
+    if (current?.at !== decisionAt)
+      current = {
+        at: decisionAt,
+        forecast: createEloForecaster(
+          collectedBy(records, decisionAt),
+          'ESTIMATED_SIMULATION',
+          settings.elo,
+        ).pass(),
+      };
+    return current.forecast(target, decisionAt);
   };
 }
 

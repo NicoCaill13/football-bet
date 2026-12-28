@@ -106,6 +106,51 @@ describe('createIndependentForecaster', () => {
     expect(run(SETTINGS, changed)).toEqual(run());
   });
 
+  it('replays Elo in match order in production, whatever the collection order', () => {
+    const production = (order: (i: number, n: number) => number) =>
+      createIndependentForecaster({
+        records: records.map((r, i) => ({
+          ...r,
+          schedule: { ...r.schedule, collectedAt: day(2020, 0) },
+          result: r.result && {
+            ...r.result,
+            collectedAt: (T - 1000 * (1 + order(i, records.length))) as Instant,
+          },
+        })),
+        mode: 'PRODUCTION',
+        settings: SETTINGS,
+      })(target, T);
+    const simulated = run() as MarketProbabilities;
+    const close = Object.fromEntries(
+      Object.entries(simulated).map(([k, v]) => [k, expect.closeTo(v, 12)]),
+    );
+    expect(Object.keys(close)).toHaveLength(7);
+    expect(production((i) => i)).toEqual(close);
+    expect(production((i, n) => n - i)).toEqual(close);
+    expect(production((i) => (i * 7) % 11)).toEqual(close);
+  });
+
+  it('ignores in production what was collected after the decision', () => {
+    const played = records.filter((r) => r.result && r.result.availableAt < T);
+    const last = played[played.length - 1];
+    const withLast = (goals: number, collectedAt: number) =>
+      createIndependentForecaster({
+        records: records.map((r) => ({
+          ...r,
+          schedule: { ...r.schedule, collectedAt: day(2020, 0) },
+          result: r.result && {
+            ...r.result,
+            collectedAt: (r === last ? collectedAt : T - 1000) as Instant,
+            homeGoals: r === last ? goals : r.result.homeGoals,
+          },
+        })),
+        mode: 'PRODUCTION',
+        settings: SETTINGS,
+      })(target, T);
+    expect(withLast(9, T + 1)).toEqual(withLast(0, T + 1));
+    expect(withLast(9, T - 1)).not.toEqual(withLast(0, T - 1));
+  });
+
   it('gives no forecast below the minimum effective sample', () => {
     expect(run({ ...SETTINGS, minimumEffectiveSampleSize: 1e6 })).toBe(
       'INSUFFICIENT_EFFECTIVE_SAMPLE',
