@@ -3,6 +3,7 @@ import {
   Prisma,
   PrismaClient,
 } from '.prisma/engine-client';
+import { FOOTBALL_DATA_CO_UK } from '../../application/history/history-reference';
 import {
   CollectionId,
   CoverageFacts,
@@ -203,6 +204,9 @@ export class PrismaHistoryStore implements HistoryStore {
       JOIN "Match" m ON m."id" = ms."matchId"
       JOIN "Season" s ON s."id" = m."seasonId"
       JOIN "Competition" c ON c."id" = s."competitionId"
+      JOIN "SourceArtifact" a ON a."id" = ms."sourceArtifactId"
+      JOIN "Provider" p ON p."id" = a."providerId"
+      WHERE p."code" = ${FOOTBALL_DATA_CO_UK}
       GROUP BY 1, 2, 3, 4, 5`;
     return base.map((b) => ({
       competitionCode: b.competition,
@@ -446,7 +450,11 @@ class PrismaHistoryUnitOfWork implements HistoryUnitOfWork {
           orderBy: { version: 'asc' },
           select: { version: true, decidedBy: true },
         },
+        // Only the CSV import compares prices: another provider must not look like a change.
         marketSnapshots: {
+          where: {
+            sourceArtifact: { provider: { code: FOOTBALL_DATA_CO_UK } },
+          },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           include: { operator: { select: { code: true } }, prices: true },
         },
