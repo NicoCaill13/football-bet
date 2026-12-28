@@ -20,6 +20,15 @@ export const API_FOOTBALL_SEED: ReferenceSeed = {
     78: 'BUN',
     94: 'PPL',
     88: 'DED',
+    144: 'BEL',
+    203: 'TUR',
+    197: 'GRE',
+    218: 'AUT',
+    103: 'NOR',
+    333: 'UKR',
+    345: 'CZE',
+    419: 'AZE',
+    332: 'SVK',
   },
 };
 
