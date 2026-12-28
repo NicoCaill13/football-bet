@@ -41,6 +41,7 @@ import {
 import {
   COMPETITION_CATALOG,
   isContextOnly,
+  isForecastLeague,
 } from '../../domain/competition/competition-catalog';
 import {
   findSeasonFormat,
@@ -106,6 +107,7 @@ export type SyncFailure =
   | 'NO_SEASON'
   | 'SEASON_MISMATCH'
   | 'COMPETITION_UNRESOLVED'
+  | 'SEASON_NOT_DECLARED'
   | 'STAGE_NOT_IN_FORMAT'
   | 'UNREADABLE_MATCH'
   | 'MATCH_LINK_CONFLICT'
@@ -351,13 +353,22 @@ async function applyBatch(
     artifactId,
   });
   if (!competition) return report(null, 'COMPETITION_UNRESOLVED');
+  const format = findSeasonFormat(competition.code, season);
+  if (!format && !isForecastLeague(competition.code)) {
+    // Without its format, a cup would accept any round and lose its neutral final in silence.
+    anomalies.push({
+      externalMatchId: null,
+      code: 'SEASON_NOT_DECLARED',
+      detail: `${competition.code} ${season}: declare it in season-format.ts.`,
+    });
+    return report(competition.code, 'SEASON_NOT_DECLARED');
+  }
   const seasonId = await uow.ensureSeason({
     competitionId: competition.id,
     label: season,
     startsOn: toCivil(batch.season.startDate),
     endsOn: toCivil(batch.season.endDate),
   });
-  const format = findSeasonFormat(competition.code, season);
   const history = ctx.policy === 'HISTORY';
   // Play-offs and other undeclared rounds are left out before the clubs are read: their clubs
   // from another division must be neither queued nor affiliated to this one.
