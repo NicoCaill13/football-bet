@@ -10,6 +10,7 @@ Moteur en ligne de commande, sans route HTTP. État par compétition et limites 
 - Un fichier `.env` local, jamais commité, avec :
   - `ENGINE_DATABASE_URL` : base PostgreSQL du moteur ;
   - `FOOTBALL_DATA_ORG_API_KEY` : requis par `engine:sync-fixtures` uniquement.
+  - `API_FOOTBALL_KEY` : requis par `engine:import-api-football` uniquement.
 
 ```bash
 npm ci
@@ -32,6 +33,7 @@ Options après `--`, par exemple `npm run engine:report -- --days 8`.
 | `engine:import-history` | Importe des CSV football-data.co.uk déjà présents sur le disque |
 | `engine:resolve-identities` | Traite la file des identités de clubs |
 | `engine:sync-fixtures` | Synchronise calendriers et résultats terminés depuis football-data.org |
+| `engine:import-api-football` | Importe des saisons passées depuis API-Football, sur demande : [`docs/api-football-import.md`](docs/api-football-import.md) |
 | `engine:predict-upcoming` | Publie les prédictions pré-match des 8 prochains jours |
 | `engine:report` | Restitue les prédictions publiées, en lecture seule |
 | `engine:evaluate-published` | Compare les prédictions publiées aux résultats réels, en lecture seule |
