@@ -39,21 +39,50 @@ function season(league: number, year: number) {
       if (h !== a) add(h, a, `Regular Season - ${items.length + 1}`, 'FT');
   add(0, 9, 'Relegation Round', 'FT');
   add(1, 2, 'Regular Season - 14', '2H');
-  return items as { fixture: { id: number } }[];
+  return items as {
+    fixture: { id: number };
+    teams: Record<'home' | 'away', { id: number }>;
+  }[];
 }
 
-/** Statistics are delivered for every match but the play-off. */
-const withDetails = (item: { fixture: { id: number } }) => ({
-  ...item,
-  events: [],
-  statistics: [0, 1].map((i) => ({
-    team: { id: i },
-    statistics:
-      item.fixture.id % 1000 === 12
-        ? []
-        : [{ type: 'expected_goals', value: '1.25' }],
-  })),
-});
+/** Statistics are delivered for every match but the play-off, one red card in the first match. */
+const withDetails = (item: ReturnType<typeof season>[number]) => {
+  const n = item.fixture.id % 1000;
+  const { home, away } = item.teams;
+  return {
+    ...item,
+    events: [
+      { type: 'subst', team: home, time: { elapsed: 60 } },
+      ...(n === 0
+        ? [
+            {
+              type: 'Card',
+              detail: 'Red Card',
+              team: away,
+              player: { id: 5 },
+              time: { elapsed: 33 },
+            },
+          ]
+        : []),
+    ],
+    statistics: [home, away].map((team) => ({
+      team,
+      statistics:
+        n === 12
+          ? []
+          : [
+              {
+                type: 'expected_goals',
+                value: process.env.FAKE_APIFB_XG ?? '1.25',
+              },
+              {
+                type: 'Red Cards',
+                value: n === 0 && team === away ? 1 : null,
+              },
+            ],
+    })),
+  };
+};
 
 globalThis.fetch = (input) => {
   const q = new URL(String(input)).searchParams;

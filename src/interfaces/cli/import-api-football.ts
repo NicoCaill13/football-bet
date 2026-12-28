@@ -24,7 +24,7 @@ On request only, never scheduled. Imports FINISHED matches of past seasons from 
 A match already stored is linked and compared, never changed; a different result is reported.
 Matches are created for context leagues only, with an ESTIMATED availability.
 --details-dir  also archives the raw details (statistics, events, line-ups) of each match, one
-               file per match, outside the repository. Nothing in the database reads them yet.
+               file per match, outside the repository. store-match-details reads them afterwards.
 --group        matches per details request: 1 on the free plan, up to ${MAX_GROUPED_FIXTURES} on a paid plan.
 --max-calls    HTTP calls allowed in this run, retries included. Run again to resume.
 --dry-run      one call per season to count the details calls left; writes nothing.
