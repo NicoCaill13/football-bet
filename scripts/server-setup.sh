@@ -12,13 +12,13 @@ ENGINE_USER=engine
 
 fail() { echo "server-setup: $1" >&2; exit 1; }
 step() { echo "server-setup: $1"; }
-as_engine() { sudo -u "$ENGINE_USER" -H --chdir="$APP" "$@"; }
+as_engine() { (cd "$APP" && sudo -u "$ENGINE_USER" -H "$@"); }
 
 install_docker() {
   step 'Docker'
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq docker.io docker-compose-v2 git curl xz-utils > /dev/null
+  NEEDRESTART_SUSPEND=1 apt-get install -y -qq docker.io docker-compose-v2 git curl xz-utils > /dev/null
   systemctl enable --now docker > /dev/null 2>&1
 }
 
