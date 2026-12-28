@@ -1,7 +1,13 @@
 import { ReliabilityBin } from '../../domain/consensus/reliability';
-import { weekBlock } from '../../domain/evaluation/paired-comparison';
+import {
+  comparePaired,
+  PairedComparison,
+  weekBlock,
+} from '../../domain/evaluation/paired-comparison';
 import {
   calibrationCurve,
+  ChallengerVerdict,
+  challengerVerdict,
   EVALUATED_MARKETS,
   EvaluatedMarket,
   exclusionReason,
@@ -68,6 +74,25 @@ export interface ModelEvaluation {
   >;
 }
 
+/** Reference and challenger on the matches evaluated for both. Never a choice of model. */
+export interface PublishedPair {
+  readonly reference: string;
+  readonly challenger: string;
+  readonly common: number;
+  /** Evaluated for one model only, left out of the comparison. */
+  readonly referenceOnly: number;
+  readonly challengerOnly: number;
+  /** Common matches forecast more than an hour apart: not the same information. */
+  readonly differentDecisionTime: number;
+  /** Challenger minus reference Log-Loss: negative means the challenger is better. */
+  readonly markets: Readonly<
+    Record<
+      EvaluatedMarket,
+      { readonly gap: PairedComparison; readonly verdict: ChallengerVerdict }
+    >
+  >;
+}
+
 export interface PublishedEvaluationReport {
   readonly checkedAt: Instant;
   readonly competitions: readonly string[];
@@ -75,9 +100,14 @@ export interface PublishedEvaluationReport {
   readonly to: Instant | null;
   readonly driftDetected: boolean;
   readonly models: readonly ModelEvaluation[];
+  /** Null unless both models have a published match in the window. */
+  readonly comparison: PublishedPair | null;
 }
 
 const RECENT_DAYS = [30, 90];
+const REFERENCE = 'POISSON';
+const CHALLENGER = 'CONSENSUS_INDEPENDENT';
+const SAME_DECISION_MS = MS_PER_DAY / 24;
 
 interface EvaluatedMatch {
   readonly prediction: OfficialPrediction;
@@ -119,15 +149,20 @@ export async function evaluatePublished(deps: {
   const published = predictions.filter((p) =>
     inWindow(p.latestSchedule.scheduledKickoffAt),
   );
+  const evaluatedOf = new Map<string, readonly EvaluatedMatch[]>();
   const models = [...new Set(published.map((p) => p.model))]
     .sort()
-    .map((model) =>
-      evaluateModel(
+    .map((model) => {
+      const { evaluation, evaluated } = evaluateModel(
         model,
         published.filter((p) => p.model === model),
         { now, from, to, baseline, latestResults, finished },
-      ),
-    );
+      );
+      evaluatedOf.set(model, evaluated);
+      return evaluation;
+    });
+  const reference = evaluatedOf.get(REFERENCE);
+  const challenger = evaluatedOf.get(CHALLENGER);
   return {
     checkedAt: now,
     competitions,
@@ -135,6 +170,47 @@ export async function evaluatePublished(deps: {
     to,
     driftDetected: models.some((m) => m.driftDetected),
     models,
+    comparison:
+      reference && challenger ? comparePublished(reference, challenger) : null,
+  };
+}
+
+function comparePublished(
+  reference: readonly EvaluatedMatch[],
+  challenger: readonly EvaluatedMatch[],
+): PublishedPair {
+  const byMatch = new Map(reference.map((m) => [m.prediction.matchId, m]));
+  const pairs = challenger.flatMap((c) => {
+    const r = byMatch.get(c.prediction.matchId);
+    return r ? [{ r, c }] : [];
+  });
+  const compare = (market: EvaluatedMarket) => {
+    const gap = comparePaired(
+      pairs.flatMap(({ r, c }) => {
+        const [a, b] = [c.forecasts[market], r.forecasts[market]];
+        return a && b
+          ? [{ block: b.block, lossA: a.logLoss, lossB: b.logLoss }]
+          : [];
+      }),
+    );
+    return { gap, verdict: challengerVerdict(gap) };
+  };
+  return {
+    reference: REFERENCE,
+    challenger: CHALLENGER,
+    common: pairs.length,
+    referenceOnly: reference.length - pairs.length,
+    challengerOnly: challenger.length - pairs.length,
+    differentDecisionTime: pairs.filter(
+      ({ r, c }) =>
+        Math.abs(r.prediction.decisionAt - c.prediction.decisionAt) >
+        SAME_DECISION_MS,
+    ).length,
+    markets: {
+      MATCH_RESULT: compare('MATCH_RESULT'),
+      OVER_UNDER_2_5: compare('OVER_UNDER_2_5'),
+      BTTS: compare('BTTS'),
+    },
   };
 }
 
@@ -149,7 +225,10 @@ function evaluateModel(
     readonly latestResults: ReadonlyMap<string, ResultVersion>;
     readonly finished: readonly ResultVersion[];
   },
-): ModelEvaluation {
+): {
+  readonly evaluation: ModelEvaluation;
+  readonly evaluated: readonly EvaluatedMatch[];
+} {
   const evaluated: EvaluatedMatch[] = [];
   const excludedMatches: ExcludedMatch[] = [];
   const excluded: Partial<Record<ExclusionReason, number>> = {};
@@ -189,7 +268,7 @@ function evaluateModel(
     );
   };
   const end = ctx.to === null ? ctx.now : Math.min(ctx.now, ctx.to);
-  return {
+  const evaluation: ModelEvaluation = {
     model,
     published: published.length,
     evaluated: evaluated.length,
@@ -221,6 +300,7 @@ function evaluateModel(
       calibrationCurve(forecastsOf(evaluated, market)),
     ),
   };
+  return { evaluation, evaluated };
 }
 
 function scoreMatch(
