@@ -1,5 +1,6 @@
 import { FixtureObservation } from '../../domain/fixtures/fixture-observation';
 import {
+  resultChanged,
   scheduleChanged,
   ScheduleFacts,
 } from '../../domain/history/versioning';
@@ -22,6 +23,7 @@ import {
 } from '../../domain/shared/ids';
 import { CivilDate, Instant } from '../../domain/shared/instant';
 import { checkPublicationAdmissibility } from '../../domain/temporal/lock';
+import { REGULAR_SEASON_STAGE } from '../history/history-reference';
 import { resolveCompetition } from '../matches/resolve-competition';
 import {
   findOrCreateMatch,
@@ -30,12 +32,16 @@ import {
 import { FixtureBatch, FixtureSource } from '../ports/fixture-source';
 import {
   CollectionId,
+  fixtureKey,
   HistoryStore,
   HistoryUnitOfWork,
   ReferenceSeed,
   StoredMatchState,
 } from '../ports/history-store';
-import { COMPETITION_CATALOG } from '../../domain/competition/competition-catalog';
+import {
+  COMPETITION_CATALOG,
+  isContextOnly,
+} from '../../domain/competition/competition-catalog';
 import {
   findSeasonFormat,
   SeasonAvailability,
@@ -76,6 +82,15 @@ export const FOOTBALL_DATA_ORG_SEED: ReferenceSeed = {
     DED: 'DED',
   },
 };
+
+/**
+ * How a source may write.
+ * CALENDAR: the live reference of the engine; new facts append versions.
+ * HISTORY: finished matches imported on request. A match already stored is linked and compared,
+ * never written; matches are created only for CONTEXT_ONLY competitions, with an ESTIMATED
+ * availability. The forecast competitions therefore keep exactly the same data.
+ */
+export type SyncPolicy = 'CALENDAR' | 'HISTORY';
 
 export interface SyncTarget {
   readonly providerCompetitionCode: string;
@@ -133,6 +148,8 @@ export interface SyncBatchReport {
   /** Stored kickoff (e.g. CSV + Europe/London assumption) differing from the provider UTC. */
   readonly kickoffChanges: number;
   readonly resultCorrections: number;
+  /** HISTORY only: matches already stored, linked and compared without any write. */
+  readonly matchesKept: number;
   readonly anomalies: readonly {
     readonly externalMatchId: string | null;
     readonly code: string;
@@ -176,6 +193,7 @@ const NO_COUNTS = {
   teamCandidatesProposed: 0,
   kickoffChanges: 0,
   resultCorrections: 0,
+  matchesKept: 0,
 };
 
 /** No response at all (network error, refused request): reported, the other targets still run. */
@@ -218,12 +236,17 @@ export async function syncFixtures(deps: {
   /** Database clock: the freshness check before publication compares against the same one. */
   readonly now: () => Promise<Instant>;
   readonly targets: readonly SyncTarget[];
+  /** Defaults to football-data.org. */
+  readonly seed?: ReferenceSeed;
+  /** Defaults to CALENDAR. */
+  readonly policy?: SyncPolicy;
   /** Minimum exactly agreeing finished matches to propose a team candidate. */
   readonly minAgreeingMatches?: number;
 }): Promise<SyncReport> {
   const { source, store, now } = deps;
   const minAgreeing = deps.minAgreeingMatches ?? MIN_AGREEING_MATCHES;
-  const providerId = await store.seedReference(FOOTBALL_DATA_ORG_SEED);
+  const seed = deps.seed ?? FOOTBALL_DATA_ORG_SEED;
+  const providerId = await store.seedReference(seed);
   const collectionId = await store.openCollection({
     providerId,
     toolVersion: source.toolVersion,
@@ -250,6 +273,8 @@ export async function syncFixtures(deps: {
           applyBatch(uow, batch, {
             target,
             providerId,
+            providerCode: seed.provider.code,
+            policy: deps.policy ?? 'CALENDAR',
             collectionId,
             collectedAt,
             minAgreeingMatches: minAgreeing,
@@ -275,6 +300,8 @@ type Anomalies = {
 interface BatchContext {
   readonly target: SyncTarget;
   readonly providerId: ProviderId;
+  readonly providerCode: string;
+  readonly policy: SyncPolicy;
   readonly collectionId: CollectionId;
   readonly collectedAt: Instant;
   readonly minAgreeingMatches: number;
@@ -318,7 +345,7 @@ async function applyBatch(
   });
 
   const competition = await resolveCompetition(uow, {
-    provider: { id: providerId, code: FOOTBALL_DATA_ORG },
+    provider: { id: providerId, code: ctx.providerCode },
     externalId: target.providerCompetitionCode,
     at: collectedAt,
     artifactId,
@@ -330,8 +357,26 @@ async function applyBatch(
     startsOn: toCivil(batch.season.startDate),
     endsOn: toCivil(batch.season.endDate),
   });
+  const format = findSeasonFormat(competition.code, season);
+  const history = ctx.policy === 'HISTORY';
+  // Play-offs and other undeclared rounds are left out before the clubs are read: their clubs
+  // from another division must be neither queued nor affiliated to this one.
+  const observations = history
+    ? batch.observations.filter((o) => {
+        const imported = format
+          ? format.stages[o.stageCode] !== undefined
+          : o.stageCode === REGULAR_SEASON_STAGE;
+        if (!imported)
+          anomalies.push({
+            externalMatchId: o.externalMatchId,
+            code: 'STAGE_NOT_IMPORTED',
+            detail: o.stageCode,
+          });
+        return imported;
+      })
+    : batch.observations;
   // Stored state per stage (regular season for leagues; provider stages for cups).
-  const stages = [...new Set(batch.observations.map((o) => o.stageCode))];
+  const stages = [...new Set(observations.map((o) => o.stageCode))];
   const stateByStage = new Map<string, Map<string, StoredMatchState>>();
   for (const stage of stages) {
     stateByStage.set(
@@ -339,7 +384,7 @@ async function applyBatch(
       new Map(await uow.loadSeasonState(seasonId, stage)),
     );
   }
-  const teams = await resolveTeams(uow, batch, {
+  const teams = await resolveTeams(uow, observations, {
     providerId,
     artifactId,
     scope: { competition: competition.code, season },
@@ -352,9 +397,9 @@ async function applyBatch(
     await uow.ensureAffiliation(teamId, seasonId);
   }
 
-  const format = findSeasonFormat(competition.code, season);
   const synced = new Set<MatchId>();
-  for (const o of batch.observations) {
+  const fixtures = new Set<string>();
+  for (const o of observations) {
     const stage = format?.stages[o.stageCode];
     if (format && !stage) {
       // A declared season never guesses the format of an undeclared stage.
@@ -371,6 +416,29 @@ async function applyBatch(
       c.skippedUnresolvedTeams += 1;
       continue;
     }
+    if (history) {
+      const key = `${o.stageCode}|${fixtureKey(home, away)}`;
+      const known = stateByStage.get(o.stageCode)!.get(fixtureKey(home, away));
+      const refusal = fixtures.has(key)
+        ? 'DUPLICATE_FIXTURE'
+        : !known && !isContextOnly(competition.code)
+          ? 'MATCH_NOT_IN_DATABASE'
+          : null;
+      fixtures.add(key);
+      if (refusal) {
+        anomalies.push({
+          externalMatchId: o.externalMatchId,
+          code: refusal,
+          detail: `${o.homeTeam.name} - ${o.awayTeam.name}`,
+        });
+        continue;
+      }
+      if (known) {
+        c.matchesKept += 1;
+        await compareKnownMatch(uow, o, known, { providerId, anomalies });
+        continue;
+      }
+    }
     const matchId = await applyObservation(uow, o, {
       providerId,
       seasonId,
@@ -380,15 +448,18 @@ async function applyBatch(
       artifactId,
       collectedAt,
       isNeutralVenue: stage?.isNeutralVenue ?? false,
-      availability: format?.availability ?? 'OBSERVED',
+      availability: history
+        ? 'RECONSTRUCTED'
+        : (format?.availability ?? 'OBSERVED'),
       counters: c,
       anomalies,
     });
     if (matchId) synced.add(matchId);
   }
-  anomalies.push(
-    ...(await outdatedMatches(uow, { seasonId, synced, at: collectedAt })),
-  );
+  if (!history)
+    anomalies.push(
+      ...(await outdatedMatches(uow, { seasonId, synced, at: collectedAt })),
+    );
   const blocking = anomalies.find((a) => BLOCKING_ANOMALIES.has(a.code));
   return report(
     competition.code,
@@ -457,7 +528,7 @@ function unusableBatch(
 /** Teams by exact provider id mappings only; unresolved teams are queued with candidates. */
 async function resolveTeams(
   uow: HistoryUnitOfWork,
-  batch: FixtureBatch,
+  observations: readonly FixtureObservation[],
   ctx: {
     readonly providerId: ProviderId;
     readonly artifactId: ArtifactId;
@@ -473,7 +544,7 @@ async function resolveTeams(
   let queued = 0;
   let candidatesProposed = 0;
   const teams = new Map<string, { name: string; firstAt: Instant }>();
-  for (const o of batch.observations) {
+  for (const o of observations) {
     for (const t of [o.homeTeam, o.awayTeam]) {
       const known = teams.get(t.externalId);
       if (!known || o.kickoff.scheduledKickoffAt < known.firstAt) {
@@ -486,7 +557,7 @@ async function resolveTeams(
   }
   const evidence = new Map(
     proposeTeamCandidates(
-      batch.observations.flatMap((o) =>
+      observations.flatMap((o) =>
         o.result?.homeGoals != null && o.result.awayGoals != null
           ? [
               {
@@ -558,6 +629,35 @@ function storedFinished(
     }
   }
   return out;
+}
+
+/** Links a stored match to the provider and reports a different result. Its facts stay as is. */
+async function compareKnownMatch(
+  uow: HistoryUnitOfWork,
+  o: FixtureObservation,
+  known: StoredMatchState,
+  ctx: { readonly providerId: ProviderId; readonly anomalies: Anomalies },
+): Promise<void> {
+  const report = (code: string, detail: string) =>
+    ctx.anomalies.push({ externalMatchId: o.externalMatchId, code, detail });
+  const linked = await uow.linkMatch({
+    providerId: ctx.providerId,
+    externalId: o.externalMatchId,
+    matchId: known.matchId,
+  });
+  if (linked !== known.matchId) {
+    report(
+      'MATCH_LINK_CONFLICT',
+      `Provider id already linked to ${linked}, natural key gives ${known.matchId}.`,
+    );
+    return;
+  }
+  const stored = known.latestResult?.facts;
+  if (stored && o.result && resultChanged(stored, o.result))
+    report(
+      'RESULT_DISAGREES',
+      `${o.homeTeam.name} - ${o.awayTeam.name}: stored ${stored.kind} ${stored.homeGoals}-${stored.awayGoals}, provider ${o.result.kind} ${o.result.homeGoals}-${o.result.awayGoals}`,
+    );
 }
 
 /** Returns the match when its stored schedule is now the observed one, null otherwise. */

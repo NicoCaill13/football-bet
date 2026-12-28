@@ -133,3 +133,9 @@ export const FORECAST_COMPETITIONS: readonly string[] = Object.freeze(
 /** True for the leagues whose clubs may be forecast. */
 export const isForecastLeague = (code: string): boolean =>
   FORECAST_LEAGUES.includes(code);
+
+/** True for the leagues stored only to estimate club strengths. */
+export const isContextOnly = (code: string): boolean =>
+  COMPETITION_CATALOG.some(
+    (c) => c.code === code && c.status === 'CONTEXT_ONLY',
+  );

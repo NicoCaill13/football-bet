@@ -7,7 +7,8 @@ import { PrismaIdentityResolutionStore } from '../../infrastructure/persistence/
 import { runCli, withPrisma } from './cli';
 import { requireDatabaseUrl } from './require-database-url';
 
-const USAGE = `Usage (TEAM identities; --provider FOOTBALL_DATA_CO_UK (default) or FOOTBALL_DATA_ORG;
+const USAGE = `Usage (TEAM identities; --provider FOOTBALL_DATA_CO_UK (default),
+FOOTBALL_DATA_ORG or API_FOOTBALL;
 every decision needs --note):
   resolve-identities --list
   resolve-identities --accept-unique-candidates --confirm --note "<why>"
