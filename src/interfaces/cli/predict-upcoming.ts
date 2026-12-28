@@ -2,8 +2,8 @@ import { parseArgs } from 'node:util';
 import {
   DEFAULT_PREDICT_UPCOMING_CONFIG,
   predictUpcoming,
-  PredictUpcomingReport,
 } from '../../application/prediction/predict-upcoming';
+import { PredictUpcomingReport } from '../../application/prediction/publish-leagues';
 import { requireFreshSync } from '../../application/prediction/require-fresh-sync';
 import { predictContinentalUpcoming } from '../../application/prediction/predict-continental-upcoming';
 import {

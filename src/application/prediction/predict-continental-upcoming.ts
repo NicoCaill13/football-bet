@@ -29,8 +29,8 @@ import { PublicationStore } from '../ports/publication-store';
 import {
   DEFAULT_PREDICT_UPCOMING_CONFIG,
   PredictUpcomingConfig,
-  PredictUpcomingReport,
 } from './predict-upcoming';
+import { PredictUpcomingReport } from './publish-leagues';
 import { publishWindow } from './publish-window';
 
 export const CONTINENTAL_RUN_VERSION = 'pre-match-continental-run-v1';
