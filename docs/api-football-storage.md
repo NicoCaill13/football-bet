@@ -1,6 +1,6 @@
 # Stockage des xG, cartons et calendriers de coupes (issue #85)
 
-Migration `20261228100000_api_football_storage`, autorisée le 28 décembre 2026. **Les tables sont créées vides** : aucune commande ne les remplit encore, et aucun modèle ne les lit.
+Migration `20261228100000_api_football_storage`, autorisée le 28 décembre 2026. `engine:store-match-details` remplit les xG et les cartons. **Aucun modèle ne lit ces tables.**
 
 ## Décisions
 
@@ -24,6 +24,18 @@ Les réponses brutes du fournisseur sont à conserver comme fichiers pendant l'i
 - **Aucun match de coupe ou information inconnue** : seule une ligne `CalendarCoverage` prouve que le calendrier d'une compétition a été lu en entier, jusqu'à une date.
 - **Aucun score de coupe n'est stocké** : il ne peut donc alimenter ni Elo ni les forces de buts (spec § 4.4).
 - **Tables immuables** : une correction du fournisseur ajoute une ligne, liée à un nouvel artefact.
+
+- **Date de disponibilité** : celle de la collecte, `OBSERVED`. L'estimation « coup d'envoi + 150 min » vaut pour les résultats, **jamais pour les xG** (spec § 3). Une étude sur d'anciens matchs devra donc écrire sa propre hypothèse.
+- **Match terminé après prolongation** : ni xG ni cartons, car les valeurs dépassent 90 minutes.
+- **Cartons rouges** : enregistrés seulement si les événements et les statistiques donnent le même nombre. Sinon, inconnus et signalés (`RED_CARDS_DISAGREE`).
+
+## Remplir les xG et les cartons
+
+```bash
+npm run engine:store-match-details -- --details-dir /chemin/hors/depot
+```
+
+La commande lit les détails archivés par `engine:import-api-football`, sans aucun appel réseau. Elle affiche par saison ce qui est enregistré et ce qui manque. Une relance n'ajoute rien ; un nouveau téléchargement ajoute une ligne seulement si une valeur a changé.
 
 ## `eligibleForXgModel`
 
