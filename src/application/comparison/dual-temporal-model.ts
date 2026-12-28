@@ -17,7 +17,7 @@ import {
 } from '../../domain/model/score-matrix';
 import { tally } from '../../domain/shared/tally';
 import { EvaluatedMatch, evaluateSeasons } from '../forecast/evaluated-rows';
-import { GoalModelConfig, xiOf } from './goal-models';
+import { GoalModelConfig, xiOf } from '../forecast/goal-forecaster';
 
 /** One point of the dual time-scale grid; the long scale is the champion configuration. */
 export interface DualTemporalVariant {
