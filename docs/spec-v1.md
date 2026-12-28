@@ -258,6 +258,8 @@ s_k(\xi)=1-\frac{W_{i,abs}(\xi)}{W_i(\xi)}.$$
 
 Si $W_i=0$, marquer le signal non estimable et ne pas l’appliquer. Sinon, en double temporalité, reprendre exactement les paramètres du moteur : $s_k=(1-\eta)s_k(\xi_{long})+\eta s_k(\xi_{court})$. Cette approximation reste à valider prospectivement.
 
+**Retour d'un joueur (`likely_return`).** Le modèle a déjà appris l'équipe sans lui : c'est la part des matchs récents joués en son absence qui est nouvelle. La nouveauté d'un retour vaut donc $1-s_k=W_{i,abs}/W_i$, avec la série d'absence qui s'achève. Elle est faible après une absence courte et proche de `1` après une absence qui couvre presque tout l'historique pondéré.
+
 ### 6.2. Plages indicatives de $w_{\text{cat}}$
 
 Hypothèses expérimentales uniquement. Dans la formule précédente, utiliser la valeur absolue du poids et appliquer le signe une seule fois.
