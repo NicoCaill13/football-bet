@@ -1,6 +1,6 @@
 # Hébergement du moteur
 
-**Rien n'est installé par le dépôt.** Choix du 28 décembre 2026 (#76) : une machine AWS EC2, une alerte Healthchecks.io reçue par Telegram, des sauvegardes gardées sur la même machine.
+Choix du 28 décembre 2026 (#76) : une machine AWS EC2, une alerte Healthchecks.io reçue par Telegram, des sauvegardes gardées sur la même machine.
 
 Une seule machine doit publier. Arrêter les passages sur l'ancienne avant d'activer la nouvelle.
 
@@ -24,39 +24,39 @@ Pour ajouter un second disque plus tard : `ENGINE_BACKUP_COPY_DIR` ([`engine-bac
 
 PostgreSQL reste sur `127.0.0.1`. Ajouter une alerte de budget au compte.
 
+## Principe
+
+À chaque push sur `master`, une fois les tests verts, la CI construit une image Docker et la publie sur `ghcr.io/nicocaill13/football-bet`. Le serveur la récupère avant chaque passage. **Il ne contient ni le dépôt, ni Node.**
+
+| Dans `/opt/football-bet` | Rôle                                                    |
+| ------------------------ | ------------------------------------------------------- |
+| `compose.yml`            | Base PostgreSQL et image du moteur                      |
+| `.env`                   | Tous les secrets et réglages, lisible par `engine` seul |
+| `scripts/`               | Passage quotidien, sauvegarde, vérification, alerte     |
+
+L'image ne contient que le code compilé et ses dépendances. Le commit y est inscrit à la construction et se retrouve dans chaque prédiction.
+
+**Fusionner dans `master` change donc le code du passage suivant.** Une migration doit être appliquée avant de fusionner le code qui en dépend. Pour bloquer une version, mettre `ENGINE_IMAGE_TAG=<commit complet>` dans `.env`.
+
 ## Installation
 
-1. Depuis la machine de développement, installer Docker, Node, l'utilisateur `engine`, le code et ses dépendances :
+1. Installer Docker, l'utilisateur `engine`, les fichiers et le service. Peut être relancé :
 
    ```bash
-   ssh <serveur> 'sudo bash -s -- <commit complet>' < scripts/server-setup.sh
+   scripts/server-setup.sh <serveur>
    ```
 
-   Le script n'écrit aucun secret, ne démarre pas la base et n'active aucun minuteur. Il peut être relancé.
+   Les mots de passe de la base sont générés sur le serveur, dans `.env`, sans être affichés. Un `.env` existant est conservé. Rien n'est démarré.
 
-   L'utilisateur `engine` est dans le groupe `docker`, ce qui donne presque les droits `root` : ne rien faire tourner d'autre avec lui.
-
-2. Créer `/opt/football-bet/.env`, en mode `600`. Les valeurs se saisissent sur le serveur, jamais ailleurs :
-
-   | Variable                    | Rôle                                                                                 |
-   | --------------------------- | ------------------------------------------------------------------------------------ |
-   | `ENGINE_DB_PASSWORD`        | Mot de passe du rôle `engine`. Lu seulement à la **création du volume**              |
-   | `ENGINE_DB_RESTART`         | `unless-stopped` : la base repart après un redémarrage                               |
-   | `ENGINE_DATABASE_URL`       | Connexion avec le rôle `engine_app`. Encoder les caractères spéciaux du mot de passe |
-   | `FOOTBALL_DATA_ORG_API_KEY` | Clé du fournisseur                                                                   |
-
-   Sans `ENGINE_DB_PASSWORD`, la base prend le mot de passe du dépôt, qui est public.
-
-3. Démarrer la base, restaurer un dump, puis comparer les deux :
+2. Envoyer la clé football-data.org, lue dans le `.env` local, et l'adresse Healthchecks.io :
 
    ```bash
-   npm run engine:db:up
-   docker exec -i football-bet-engine-db pg_restore -U engine -d engine \
-     --no-owner --no-privileges --exit-on-error < /chemin/engine-<date>.dump
-   scripts/engine-verify-backup.sh /chemin/engine-<date>.dump
+   scripts/server-secrets.sh <serveur>
    ```
 
-4. Créer le rôle restreint : [`engine-app-role.md`](engine-app-role.md).
+3. Démarrer la base, y restaurer un dump, puis créer le rôle `engine_app` avec le mot de passe du `.env` ([`engine-app-role.md`](engine-app-role.md)).
+
+L'utilisateur `engine` est dans le groupe `docker`, ce qui donne presque les droits `root` : ne rien faire tourner d'autre avec lui.
 
 ## Alerte
 
@@ -72,30 +72,15 @@ L'adresse du contrôle est un secret : toute personne qui la connaît peut envoy
 
 ## Passages automatiques
 
-Deux unités systemd sont fournies dans `deploy/systemd/` : un service qui lance `scripts/daily.sh`, puis envoie le résultat, et un minuteur à 04:30 et 08:00 UTC.
+Le service systemd lance `scripts/daily.sh`, puis envoie le résultat. Le minuteur est prévu à 04:30 et 08:00 UTC. L'installation les copie sans les activer.
 
-1. Copier les unités dans `/etc/systemd/system/`. Adapter `PATH` si Node est installé ailleurs, puis `sudo systemctl daemon-reload`.
-2. Créer `/etc/football-bet/engine.env`, propriétaire `engine`, mode `600` :
+- Essai à la main : `sudo systemctl start football-bet-engine.service`. **Il publie** : pas avant la bascule.
+- Journal : `journalctl -u football-bet-engine.service`
+- Activation : `sudo systemctl enable --now football-bet-engine.timer`
 
-   ```ini
-   ENGINE_BACKUP_DIR=/var/backups/football-bet
-   ENGINE_BACKUP_KEEP=6
-   ENGINE_HEALTHCHECK_URL=<adresse du contrôle>
-   ```
+Six dumps couvrent trois jours avec deux passages par jour, pour environ 600 Mo. Un passage lancé à la main compte aussi.
 
-   Six dumps couvrent trois jours avec deux passages par jour, pour environ 600 Mo. Un passage lancé à la main compte aussi.
-
-3. Vérifier, puis essayer une fois à la main. **Cet essai publie** : pas avant la bascule.
-
-   ```bash
-   systemd-analyze verify /etc/systemd/system/football-bet-engine.*
-   sudo systemctl start football-bet-engine.service
-   journalctl -u football-bet-engine.service
-   ```
-
-4. Activer le minuteur : `sudo systemctl enable --now football-bet-engine.timer`.
-
-Un passage manqué est rattrapé au démarrage suivant. Au-delà d'une heure, le passage est arrêté. Deux passages ne se chevauchent pas, à condition de toujours passer par `systemctl start`, même à la main.
+Un passage manqué est rattrapé au démarrage suivant. Au-delà d'une heure, le passage est arrêté. Deux passages ne se chevauchent pas, à condition de toujours passer par `systemctl start`. Si le registre est injoignable, l'image déjà présente est utilisée.
 
 ## Bascule depuis le Mac
 
@@ -107,15 +92,8 @@ Un passage manqué est rattrapé au démarrage suivant. Au-delà d'une heure, le
 
 **Retour arrière :** arrêter le minuteur, restaurer le dernier dump du serveur sur le Mac, puis republier depuis le Mac. Sans cette restauration, les prédictions publiées par le serveur manqueraient.
 
-## Changer de version
+## Mettre à jour
 
-```bash
-ssh <serveur> 'sudo systemctl stop football-bet-engine.timer'
-ssh <serveur> 'sudo bash -s -- <commit complet>' < scripts/server-setup.sh
-ssh <serveur> 'sudo systemctl start football-bet-engine.timer'
-```
-
-- Le script refuse d'agir si le minuteur ou un passage est actif, ou si le code du serveur a été modifié.
-- Une migration demande une autorisation, un dump juste avant, et le rôle `engine` au lieu de `engine_app`.
-- Si `deploy/systemd/` a changé, recopier les unités, puis `sudo systemctl daemon-reload`.
-- Le rattrapage peut lancer un passage dès le redémarrage du minuteur, si un horaire est passé entre-temps.
+- **Code :** rien à faire, l'image est récupérée avant chaque passage.
+- **Fichiers du serveur** (`deploy/`, `scripts/`) : arrêter le minuteur, relancer `scripts/server-setup.sh <serveur>`, puis redémarrer le minuteur. Un passage peut partir aussitôt si un horaire est passé entre-temps.
+- **Migration :** autorisation et dump juste avant, puis depuis la machine de développement, par un tunnel SSH vers le port `55432` du serveur, avec le rôle `engine`.
