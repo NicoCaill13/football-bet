@@ -2,7 +2,8 @@ import { buildLeagueTimeline } from '../../domain/model/information-set';
 import { LeagueMatchRecord } from '../../domain/model/information-set';
 import { instantFromEpochMs } from '../../domain/shared/instant';
 import { runDualTemporal, variantKey } from './dual-temporal-model';
-import { GoalModelConfig, runGoalModels } from './goal-models';
+import { GoalModelConfig } from '../forecast/goal-forecaster';
+import { runGoalModels } from './goal-models';
 
 const DAY = 86_400_000;
 

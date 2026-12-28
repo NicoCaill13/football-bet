@@ -3,7 +3,7 @@ import { scoreMatchResult } from '../../domain/model/metrics';
 import { ComparisonConfig } from './comparison-config';
 import { GridLine, Selection } from './comparison-report';
 import { DualTemporalVariant, variantKey } from './dual-temporal-model';
-import { GoalModelConfig } from './goal-models';
+import { GoalModelConfig } from '../forecast/goal-forecaster';
 import { ModelRunner, RowsByLeague } from './model-runs';
 import { mean, meanGoalLogLoss, scoreRow } from './model-scores';
 

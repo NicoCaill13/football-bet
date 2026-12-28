@@ -10,6 +10,7 @@ Moteur en ligne de commande, sans route HTTP. État par compétition et limites 
 - Un fichier `.env` local, jamais commité, avec :
   - `ENGINE_DATABASE_URL` : base PostgreSQL du moteur ;
   - `FOOTBALL_DATA_ORG_API_KEY` : requis par `engine:sync-fixtures` uniquement.
+  - `API_FOOTBALL_KEY` : requis par `engine:import-api-football` uniquement.
 
 ```bash
 npm ci
@@ -32,6 +33,7 @@ Options après `--`, par exemple `npm run engine:report -- --days 8`.
 | `engine:import-history` | Importe des CSV football-data.co.uk déjà présents sur le disque |
 | `engine:resolve-identities` | Traite la file des identités de clubs |
 | `engine:sync-fixtures` | Synchronise calendriers et résultats terminés depuis football-data.org |
+| `engine:import-api-football` | Importe des saisons passées depuis API-Football, sur demande : [`docs/api-football-import.md`](docs/api-football-import.md) |
 | `engine:predict-upcoming` | Publie les prédictions pré-match des 8 prochains jours |
 | `engine:report` | Restitue les prédictions publiées, en lecture seule |
 | `engine:evaluate-published` | Compare les prédictions publiées aux résultats réels, en lecture seule |
@@ -51,13 +53,15 @@ Rien n'est automatisé : chaque commande se lance à la main.
 
 - `engine:sync-fixtures` traite toutes les compétitions et garde les réponses valides. Si une seule est incomplète, la collecte est `FAILED` et le code de sortie vaut 1. Une réponse est incomplète si elle porte sur une autre saison, contient un match illisible ou en conflit d'identifiant, ou ne confirme pas l'horaire d'un match encore publiable. Si un match est retiré définitivement : [`docs/withdrawn-match.md`](docs/withdrawn-match.md).
 - `engine:predict-upcoming` refuse d'écrire si l'arbre Git contient un fichier modifié ou non suivi, ou si la dernière synchronisation football-data.org n'est pas à la fois `COMPLETED`, terminée depuis moins de 26 heures et complète pour la saison en cours.
+- `CONSENSUS_INDEPENDENT` est publié en dernier, pour les cinq championnats, **en observation** : Poisson reste la référence. S'il échoue, les prédictions Poisson et UCL sont gardées : avertissement, code de sortie 0 et champ `CONSENSUS_INDEPENDENT` à `FAILED` dans le rapport JSON.
+- Ses réglages sont figés, sans cotes. Ils ont été évalués jusqu'à 24 heures avant le match, pas à 8 jours.
 - Après une synchronisation partielle (`--competitions FL1`), relancer une synchronisation avec les options par défaut avant de prédire.
 
 ## Exploitation quotidienne
 
 Rien n'est planifié : installer un CRON demande une décision explicite.
 
-`scripts/daily.sh` enchaîne synchronisation, prédiction, sauvegarde et rapport, et s'arrête au premier échec avec un code non nul. La sauvegarde suit la prédiction, même si celle-ci échoue en cours de route, pour contenir les prédictions du jour. Elle n'a lieu que si `ENGINE_BACKUP_DIR` est défini : [`docs/engine-backup.md`](docs/engine-backup.md).
+`scripts/daily.sh` enchaîne synchronisation, prédiction, sauvegarde et rapport, et s'arrête au premier échec avec un code non nul. La sauvegarde suit la prédiction, même si celle-ci échoue en cours de route, pour contenir les prédictions du jour. Elle n'a lieu que si `ENGINE_BACKUP_DIR` est défini : [`docs/engine-backup.md`](docs/engine-backup.md). Hébergement et passages automatiques : [`docs/hosting.md`](docs/hosting.md).
 
 Si un CRON est décidé :
 
@@ -74,6 +78,7 @@ Si un CRON est décidé :
 
 - Retient la dernière prédiction pré-match de chaque match et la dernière version du résultat. Les matchs écartés sont comptés par motif, sans leurs probabilités.
 - Chaque modèle a son propre bloc : deux modèles ne sont jamais additionnés.
+- Le consensus est aussi comparé à Poisson, sur les seuls matchs évalués pour les deux. Cette comparaison sert à surveiller, pas à choisir un modèle : un écart de 0,003 demande environ 6 000 matchs.
 - La référence est la fréquence des issues dans la même compétition, avec les seuls résultats connus avant la prédiction.
 - Aucun verdict sous 100 matchs ou 8 semaines. Une dérive est affichée et inscrite dans le rapport JSON (`driftDetected`), avec un code de sortie 0.
 
