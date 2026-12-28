@@ -1,5 +1,5 @@
 import { EloConfig } from '../../domain/model/elo';
-import { GoalModelConfig } from '../comparison/goal-models';
+import { GoalModelConfig } from '../forecast/goal-forecaster';
 import { JsonValue } from './json-value';
 
 const SOURCES = ['POISSON', 'DIXON_COLES', 'ELO', 'MARKET'] as const;
