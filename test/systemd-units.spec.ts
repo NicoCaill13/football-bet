@@ -1,0 +1,27 @@
+import { accessSync, constants, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const root = resolve(__dirname, '..');
+const unit = (name: string) =>
+  readFileSync(join(root, 'deploy/systemd', name), 'utf8').split('\n');
+
+describe('systemd units', () => {
+  it('runs the daily script once at a time, for one hour at most', () => {
+    const service = unit('football-bet-engine.service');
+    expect(service).toContain('Type=oneshot');
+    expect(service).toContain('TimeoutStartSec=1h');
+    const value = (key: string) =>
+      service.find((l) => l.startsWith(`${key}=`))?.slice(key.length + 1) ?? '';
+    const script = value('ExecStart').replace(value('WorkingDirectory'), root);
+    expect(() => accessSync(script, constants.X_OK)).not.toThrow();
+  });
+
+  it('runs at 04:30 and 08:00 UTC, and catches up a missed run', () => {
+    const timer = unit('football-bet-engine.timer');
+    expect(timer.filter((l) => l.startsWith('OnCalendar='))).toEqual([
+      'OnCalendar=*-*-* 04:30:00 UTC',
+      'OnCalendar=*-*-* 08:00:00 UTC',
+    ]);
+    expect(timer).toContain('Persistent=true');
+  });
+});

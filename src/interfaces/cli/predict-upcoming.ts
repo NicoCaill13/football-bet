@@ -2,8 +2,12 @@ import { parseArgs } from 'node:util';
 import {
   DEFAULT_PREDICT_UPCOMING_CONFIG,
   predictUpcoming,
-  PredictUpcomingReport,
 } from '../../application/prediction/predict-upcoming';
+import { PredictUpcomingReport } from '../../application/prediction/publish-leagues';
+import {
+  predictConsensusUpcoming,
+  runInObservation,
+} from '../../application/prediction/predict-consensus-upcoming';
 import { requireFreshSync } from '../../application/prediction/require-fresh-sync';
 import { predictContinentalUpcoming } from '../../application/prediction/predict-continental-upcoming';
 import {
@@ -22,9 +26,13 @@ const USAGE = `Usage: predict-upcoming [--report <file.json>]
 Champion Poisson (half-life 365 days, nu = 0.01, N_eff >= 8) for confirmed fixtures of L1, LL,
 PL, SA and BUN kicking off in the next 8 days, mode PRODUCTION, decision instant = database
 clock. Then the continental model for UCL matches between two of these leagues, under its own
-manifest; other UCL matches are skipped with a reason. Each prediction goes through the atomic pre-match publication; none is written at or
-after lockAt. Refuses uncommitted or untracked files, and any latest sync that is not COMPLETED,
-older than 26 hours or missing a default competition of the current season. Requires ENGINE_DATABASE_URL (loaded from .env). No network call.`;
+manifest; other UCL matches are skipped with a reason. Last, CONSENSUS_INDEPENDENT for the five
+leagues (Poisson, Dixon-Coles and Elo, frozen settings, no odds), in observation: Poisson stays the
+reference, and a consensus failure is a warning with exit code 0. It was evaluated up to 24 hours
+before kickoff, not 8 days. Each prediction goes through the atomic pre-match publication; none is
+written at or after lockAt. Refuses uncommitted or untracked files, and any latest sync that is not
+COMPLETED, older than 26 hours or missing a default competition of the current season. Requires
+ENGINE_DATABASE_URL (loaded from .env). No network call.`;
 
 function print(report: PredictUpcomingReport): void {
   console.log(
@@ -77,11 +85,25 @@ async function main(): Promise<void> {
       config: DEFAULT_PREDICT_UPCOMING_CONFIG,
     });
     const continental = await predictContinentalUpcoming(deps);
-    const resources = resourceReport(started);
     print(report);
     print(continental);
+    // Last, once the reference predictions are written: its failure must not touch them.
+    const consensus = await runInObservation(() =>
+      predictConsensusUpcoming(deps),
+    );
+    if (consensus.status === 'COMPLETED') print(consensus);
+    else
+      process.stderr.write(
+        `WARNING: CONSENSUS_INDEPENDENT (observation) FAILED, Poisson and UCL predictions are not affected: ${consensus.cause}\n`,
+      );
+    const resources = resourceReport(started);
     console.log(`Resources ${JSON.stringify(resources)}`);
-    writeJsonReport(values.report, { ...report, continental, resources });
+    writeJsonReport(values.report, {
+      ...report,
+      continental,
+      CONSENSUS_INDEPENDENT: consensus,
+      resources,
+    });
   });
 }
 

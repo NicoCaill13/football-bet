@@ -6,13 +6,20 @@ Cette première version couvre les huit compétitions et l’ensemble des règle
 
 **Pré-match exclusivement.** La fenêtre de publication ferme par défaut cinq minutes avant le coup d’envoi. Ensuite, la prédiction reste une archive : aucune recommandation active, aucun suivi du match, aucun calcul en direct. Le résultat officiel est importé ultérieurement pour évaluation.
 
-> **Note de périmètre (24 décembre 2026).** Ce document décrit la cible de la V1.0, pas l'état livré.
+> **Note de périmètre (28 décembre 2026).** Ce document décrit la cible de la V1.0, pas l'état livré.
 >
-> - Prédites : `L1`, `LL`, `PL`, `SA`, `BUN`, et les matchs `UCL` entre clubs de ces cinq championnats.
-> - Non livrés : `UEL` et `UECL` (bloquées par le plan du fournisseur), modèle xG (aucune source retenue), actualités par RSS et LLM, repos et congestion.
-> - Le moteur s'utilise en ligne de commande. NestJS et Zod, cités au § 1, ne sont pas utilisés.
+> | Statut | Éléments |
+> |---|---|
+> | Publié | Poisson (`L1`, `LL`, `PL`, `SA`, `BUN`), modèle `UCL` pour les matchs entre clubs de ces cinq championnats |
+> | Publié en observation | `CONSENSUS_INDEPENDENT` (cinq championnats). Poisson reste la référence, y compris en `L1` et `PL` |
+> | Livré, commande de lecture | `engine:evaluate-published` : prédictions publiées comparées aux résultats |
+> | Livré, non publié | Dixon-Coles et Elo seuls, double temporalité, consensus avec marché, retrait de marge, bootstrap, simulation de paris |
+> | Livré, sans effet | Actualités par dépôt manuel et règles |
+> | Non livré | `UEL`, `UECL`, xG, RSS, LLM, repos et congestion |
 >
-> Détail : [`stage-3-report.md`](reports/stage-3-report.md).
+> Le moteur s'utilise en ligne de commande. NestJS et Zod, cités au § 1, ne sont pas utilisés.
+>
+> Détail : [`stage-2-report.md`](reports/stage-2-report.md) et [`stage-3-report.md`](reports/stage-3-report.md).
 
 ## Périmètre fonctionnel
 
@@ -258,6 +265,8 @@ s_k(\xi)=1-\frac{W_{i,abs}(\xi)}{W_i(\xi)}.$$
 
 Si $W_i=0$, marquer le signal non estimable et ne pas l’appliquer. Sinon, en double temporalité, reprendre exactement les paramètres du moteur : $s_k=(1-\eta)s_k(\xi_{long})+\eta s_k(\xi_{court})$. Cette approximation reste à valider prospectivement.
 
+**Retour d'un joueur (`likely_return`).** Le modèle a déjà appris l'équipe sans lui : c'est la part des matchs récents joués en son absence qui est nouvelle. La nouveauté d'un retour vaut donc $1-s_k=W_{i,abs}/W_i$, avec la série d'absence qui s'achève. Elle est faible après une absence courte et proche de `1` après une absence qui couvre presque tout l'historique pondéré.
+
 ### 6.2. Plages indicatives de $w_{\text{cat}}$
 
 Hypothèses expérimentales uniquement. Dans la formule précédente, utiliser la valeur absolue du poids et appliquer le signe une seule fois.
@@ -473,6 +482,8 @@ $$C_{\min}=\frac{1}{100}\max\left(
 3. **Mesures** : Log-Loss, Brier Score et courbes de calibration par compétition, marché, saison et horizon. Suivre couverture, rendement simulé et intervalles de confiance par blocs temporels. Après résultat définitif, calculer la CLV sur le même marché : $C_{\text{prise}}P_{\text{clôture sans marge}}-1$. Distinguer prix réellement pris et prix simulés.
 4. **Tests** : vérifier les distributions, la conservation des marginales à la tolérance de troncature près, l’équivalence à Poisson pour $\rho=0$ et l’invariance de l’Over 2,5 à taux fixes. Tester avant, à et après `lockAt`, les tâches retardées, caches expirés, reports, interruptions et corrections tardives. Vérifier qu’aucune requête de suivi en direct n’est émise. Tester les seuils stricts et inclusifs du § 10.4 et la frontière hebdomadaire UTC.
 5. **Validation prospective** : simuler sans engagement financier avant toute utilisation. Les performances historiques ne garantissent aucun rendement futur.
+   * Les prédictions publiées sont comparées aux résultats par `engine:evaluate-published`, en lecture seule.
+   * Si le coup d'envoi a changé depuis la prédiction, celle-ci est exclue avec le motif `SCHEDULE_CHANGED` : l'instant de décision et le verrou ne correspondent plus au match joué. Une nouvelle prédiction, publiée sur le nouvel horaire, reste évaluable. Les exclusions sont comptées par motif, jamais masquées.
 
 ### 11.1. Référence de clôture
 

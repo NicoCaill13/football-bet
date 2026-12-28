@@ -2,6 +2,7 @@ import { Instant } from '../shared/instant';
 import {
   baselineVerdict,
   calibrationCurve,
+  challengerVerdict,
   driftVerdict,
   exclusionReason,
   FinalResult,
@@ -223,5 +224,28 @@ describe('summarizeMarket and verdicts', () => {
       forecast({ probabilities: [0.5, 0.3, 0.2], outcome: 2 }),
     ]);
     expect(three.reduce((s, b) => s + b.count, 0)).toBe(3);
+  });
+});
+
+describe('challengerVerdict', () => {
+  const gap = (z: number | null, count = 100, blocks = 8) =>
+    challengerVerdict({
+      count,
+      blocks,
+      meanDifference: z,
+      standardError: 1,
+      z,
+    });
+
+  it('stays silent under 100 matches or 8 weeks', () => {
+    expect(gap(-9, 99)).toBe('SAMPLE_TOO_SMALL');
+    expect(gap(-9, 100, 7)).toBe('SAMPLE_TOO_SMALL');
+  });
+
+  it('names the better model only on a clear gap', () => {
+    expect(gap(-9)).toBe('CHALLENGER_BETTER');
+    expect(gap(9)).toBe('REFERENCE_BETTER');
+    expect(gap(0.5)).toBe('INCONCLUSIVE');
+    expect(gap(null)).toBe('INCONCLUSIVE');
   });
 });
