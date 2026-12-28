@@ -23,7 +23,7 @@
 
 - Saisons 2022-2027 des cinq championnats : déjà consultées pour les buts, le consensus et l'écart au marché. Les études xG et fatigue y sont donc **exploratoires**.
 - UCL 2024-2025 et 2025-2026 : déjà lues pour les matchs entre clubs des cinq championnats, du Portugal et des Pays-Bas. Les matchs avec un club d'un autre championnat n'ont **jamais été évalués**.
-- xG d'API-Football : vus sur quelques matchs isolés pendant l'essai du 27 décembre. Présents en janvier 2025, absents en janvier 2023.
+- xG d'API-Football : vus sur quelques matchs isolés pendant l'essai du 27 décembre. Présents en janvier 2025, absents en janvier 2023. Le 28 décembre, un sondage a cherché leur **présence** sur quelques matchs, sans afficher de valeur.
 
 ## Étude 1 : UCL élargie
 
@@ -58,6 +58,18 @@ Les matchs `PPL` et `DED` sont rapportés à part. Leur première lecture était
 | Grille                | `w` ∈ {0 ; 0,25 ; 0,5 ; 0,75 ; 1} × recalibrage {κ = 1 ; κ par championnat, appris sur l'entraînement}. Rien d'autre |
 | Championnats          | Les cinq ensemble, un seul `w` pour tous                                                                             |
 | xG absents d'un match | Ce match compte avec ses buts seuls, dans l'entraînement. Il est compté dans le rapport. Aucun autre fournisseur     |
+
+**Disponibilité des xG.** L'heure réelle de publication des anciens xG est inconnue, et la spec (§ 3) interdit de leur appliquer l'estimation des résultats, « coup d'envoi + 150 min ». Règle de cette étude, ajoutée le 28 décembre 2026 avant tout import :
+
+- les xG d'un match sont supposés disponibles **48 heures après son coup d'envoi**. Avant ce délai, le match compte avec ses buts seuls, comme un match sans xG ;
+- la règle vaut pour l'estimation des forces et pour celle de κ ;
+- c'est une **hypothèse, pas une observation**. Elle sert à cette étude seulement. La base garde la date de collecte, `OBSERVED` ;
+- 48 heures est fixé d'avance et ne fait pas partie de la grille. Aucun autre délai ne sera essayé après lecture du test ;
+- une correction tardive des xG par le fournisseur reste invisible : limite à écrire dans le rapport.
+
+Effet attendu faible : de 2023-2024 à 2025-2026, aucune équipe n'a rejoué en championnat dans les 48 heures (10 512 matchs d'équipe). Le délai retire en moyenne les xG des 3 derniers matchs du même championnat.
+
+Pour une publication en observation, seule la date de collecte réelle comptera.
 
 **Saisons.** Une saison est couverte si au moins 95 % de ses matchs ont des xG **dans chacun** des cinq championnats. Ce contrôle porte sur la présence des valeurs, pas sur la qualité des prédictions. Les saisons couvertes sont prises dans l'ordre :
 
@@ -94,7 +106,7 @@ Un modèle exploratoire accepté serait publié en observation à côté de Pois
 
 ## Avant la bascule
 
-- [ ] Sonder le début réel des xG, championnat par championnat, avec le plan Free. Le champ `coverage.predictions` ne le prouve pas
-- [ ] Vérifier que les saisons 2022-2023 à 2025-2026 des coupes nationales existent chez le fournisseur
+- [x] Sonder le début réel des xG avec le plan Free : courant janvier 2023 pour la Premier League, la Ligue 1 et la Liga, présents fin mai et début juin 2023 en Serie A et en Bundesliga (détail dans #86). Le champ `coverage.predictions` ne le prouve pas
+- [x] Vérifier que les saisons 2022-2023 à 2025-2026 des coupes nationales existent chez le fournisseur : déclarées, contenu non lu
 
 Ces deux contrôles lisent la **présence** des données. Ils ne changent pas les règles ci-dessus.
