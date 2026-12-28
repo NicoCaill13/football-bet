@@ -1,8 +1,8 @@
 # Stockage des xG, cartons et calendriers de coupes (issue #85)
 
-**Proposition, rien n'est appliqué.** Le SQL est dans [`proposals/`](proposals/) : aucune commande de migration ne le lit. Il devient une migration après une autorisation explicite.
+Migration `20261228100000_api_football_storage`, autorisée le 28 décembre 2026. **Les tables sont créées vides** : aucune commande ne les remplit encore, et aucun modèle ne les lit.
 
-## Décisions proposées
+## Décisions
 
 | Donnée                   | Choix                                                                           |
 | ------------------------ | ------------------------------------------------------------------------------- |
@@ -36,8 +36,6 @@ Le drapeau existe déjà et reste une décision d'éligibilité du match, pas un
 - Lignes valides acceptées
 - Refusés : doublon, xG d'une seule équipe, xG négatif, minute hors limites, modification et suppression
 
-## Pour appliquer, après autorisation
+## Retour arrière
 
-1. Déplacer le SQL dans `prisma/engine/migrations/<date>_api_football_storage/`, et le retour arrière dans `prisma/engine/rollback/`.
-2. Ajouter les quatre modèles à `schema.prisma` et des tests d'intégration.
-3. Sauvegarder la base, puis lancer `npm run engine:migrate:deploy` avec le rôle `engine`.
+`prisma/engine/rollback/20261228100000_api_football_storage.sql` supprime ces quatre tables et leur contenu. Sauvegarder la base avant.

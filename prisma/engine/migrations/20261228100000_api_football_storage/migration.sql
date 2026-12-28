@@ -1,7 +1,6 @@
--- PROPOSAL, not a migration: `engine:migrate:deploy` never reads this file. It becomes one only
--- after an explicit authorisation (docs/api-football-storage.md).
+-- Storage of API-Football data: team xG, first red cards, cup calendars (docs/api-football-storage.md).
 -- Additive: no existing table, type, function or row is modified.
--- Rollback: api-football-storage.rollback.sql
+-- Rollback: prisma/engine/rollback/20261228100000_api_football_storage.sql
 
 -- Team xG of a match. No row when the provider gives none: never zero, never one side only.
 CREATE TABLE "MatchExpectedGoals" (
