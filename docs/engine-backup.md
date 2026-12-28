@@ -13,7 +13,8 @@ scripts/engine-backup.sh
 - `ENGINE_BACKUP_DIR` est obligatoire et doit être hors du dépôt.
 - `ENGINE_BACKUP_COPY_DIR` est facultatif : sans lui, la sauvegarde reste sur un seul disque. Le dossier doit déjà exister, pour qu'un disque débranché provoque un échec.
 - Le script écrit un dump lisible par vous seul et son empreinte SHA-256, puis vérifie la copie.
-- Il ne supprime jamais d'ancien dump. Taille observée : environ 98 Mo.
+- Par défaut, il ne supprime jamais d'ancien dump. Taille observée : environ 98 Mo.
+- `ENGINE_BACKUP_KEEP=14` garde les 14 dumps valides les plus récents dans chaque dossier. La suppression n'a lieu qu'après une sauvegarde réussie et copiée. Un dump sans empreinte valide n'est ni compté ni supprimé : il est signalé.
 
 ## Vérifier une sauvegarde
 
