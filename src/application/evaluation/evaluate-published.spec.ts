@@ -107,6 +107,67 @@ describe('evaluatePublished', () => {
     expect(poisson.global.MATCH_RESULT!.logLoss).toBeCloseTo(Math.LN2);
   });
 
+  describe('consensus against Poisson', () => {
+    const consensus = (
+      matchId: string,
+      kickoff: number,
+      homeWin: number,
+      changes: Partial<OfficialPrediction> = {},
+    ): OfficialPrediction => {
+      const p = prediction(matchId, kickoff, changes);
+      const rest = (1 - homeWin) / 2;
+      return {
+        ...p,
+        model: 'CONSENSUS_INDEPENDENT',
+        probabilities: {
+          ...p.probabilities,
+          homeWin,
+          draw: rest,
+          awayWin: rest,
+        },
+      };
+    };
+
+    it('compares common evaluated matches only, and counts the others', async () => {
+      const { comparison } = await evaluate({
+        predictions: [
+          prediction('both', -10),
+          consensus('both', -10, 0.6),
+          prediction('late', -9),
+          consensus('late', -9, 0.6, { decisionAt: day(-9.5) }),
+          prediction('poisson', -8),
+          consensus('consensus', -7, 0.6),
+          // Published for both, but evaluable for Poisson only.
+          prediction('moved', -6),
+          consensus('moved', -6, 0.6, { predictedKickoffAt: day(-20) }),
+        ],
+        results: ['both', 'late', 'poisson', 'consensus', 'moved'].map(
+          (id, i) => result(id, -10 + i),
+        ),
+      });
+      expect(comparison).toMatchObject({
+        common: 2,
+        referenceOnly: 2,
+        challengerOnly: 1,
+        differentDecisionTime: 1,
+      });
+      const { gap, verdict } = comparison!.markets.MATCH_RESULT;
+      expect(gap.count).toBe(2);
+      // Home wins, announced at 0.6 against 0.5.
+      expect(gap.meanDifference).toBeCloseTo(Math.log(0.5 / 0.6), 12);
+      expect(verdict).toBe('SAMPLE_TOO_SMALL');
+      expect(comparison!.markets.BTTS.gap.meanDifference).toBe(0);
+    });
+
+    it('says nothing while one of the models has no match', async () => {
+      const { comparison } = await evaluate({
+        predictions: [prediction('a', -10)],
+        results: [result('a', -10)],
+      });
+      expect(comparison).toBeNull();
+    });
+  });
+
   it('splits by model version, competition and season', async () => {
     const { models } = await evaluate({
       predictions: [

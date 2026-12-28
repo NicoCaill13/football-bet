@@ -1,26 +1,15 @@
-import { seasonStartYear } from '../../domain/history/season';
+import { EloConfig } from '../../domain/model/elo';
 import {
-  EloConfig,
-  EloEvent,
-  EloRunner,
-  sortEloEvents,
-} from '../../domain/model/elo';
-import {
-  effectiveInstant,
   LeagueMatchRecord,
   LeagueTimeline,
 } from '../../domain/model/information-set';
-import {
-  fitOrderedLogit,
-  OrderedLogit,
-  predictOrderedLogit,
-} from '../../domain/model/ordered-logit';
+import { tally } from '../../domain/shared/tally';
+import { createEloForecaster } from '../forecast/elo-forecaster';
+import { evaluatedMatch, EvaluatedMatch } from '../forecast/evaluated-rows';
+import { MatchResultProbabilities } from '../ports/prediction-store';
 
 /** Skipped decisions by horizon (minutes) and reason. */
 export type EloSkips = Map<number, Record<string, number>>;
-import { tally } from '../../domain/shared/tally';
-import { evaluatedMatch, EvaluatedMatch } from '../forecast/evaluated-rows';
-import { MatchResultProbabilities } from '../ports/prediction-store';
 
 export interface EloRow extends EvaluatedMatch {
   readonly probabilities: MatchResultProbabilities;
@@ -55,31 +44,12 @@ export function runElo(input: {
   calibrations: number;
 } {
   const mode = input.timeline.mode;
-  const events: EloEvent[] = [];
-  let firstSeason = Infinity;
-  for (const r of input.records) {
-    firstSeason = Math.min(firstSeason, seasonStartYear(r.seasonLabel));
-    if (!r.result || !r.eligibleForRating) continue;
-    const at = effectiveInstant(r.result, mode);
-    if (at === null) continue;
-    const copies = input.multiplicity ? input.multiplicity(r) : 1;
-    if (copies <= 0) continue;
-    events.push({
-      matchId: r.matchId,
-      seasonLabel: r.seasonLabel,
-      homeTeamId: r.homeTeamId,
-      awayTeamId: r.awayTeamId,
-      homeGoals: r.result.homeGoals,
-      awayGoals: r.result.awayGoals,
-      availableAt: at,
-      ...(copies === 1 ? {} : { copies }),
-    });
-  }
-  const sorted = sortEloEvents(events);
-  const calibrations = new Map<
-    number,
-    { readonly model: OrderedLogit | null; readonly error: string | null }
-  >();
+  const forecaster = createEloForecaster(
+    input.records,
+    mode,
+    input.config,
+    input.multiplicity,
+  );
   const skipped: EloSkips = new Map();
   const rows = new Map<number, EloRow[]>();
 
@@ -104,35 +74,14 @@ export function runElo(input: {
           x.match.decisionAt - y.match.decisionAt ||
           (x.r.matchId < y.r.matchId ? -1 : 1),
       );
-    const runner = new EloRunner(input.config, sorted);
+    const forecast = forecaster.pass();
     const out: EloRow[] = [];
     for (const { r, match } of decided) {
-      runner.advanceTo(match.decisionAt);
-      const n = runner.appliedCount;
-      let calibration = calibrations.get(n);
-      if (calibration === undefined) {
-        const pairs = runner.pairs.filter(
-          (p) => seasonStartYear(p.seasonLabel) > firstSeason,
-        );
-        const fit = fitOrderedLogit(pairs);
-        calibration = fit.ok
-          ? { model: fit.value, error: null }
-          : { model: null, error: fit.error };
-        calibrations.set(n, calibration);
-      }
-      if (!calibration.model) {
-        tally(skip, `ELO_CALIBRATION_${calibration.error}`);
-        continue;
-      }
-      const diff =
-        runner.ratingFor(r.homeTeamId, r.seasonLabel) -
-        runner.ratingFor(r.awayTeamId, r.seasonLabel);
-      out.push({
-        ...match,
-        probabilities: predictOrderedLogit(calibration.model, diff),
-      });
+      const probabilities = forecast(r, match.decisionAt);
+      if (typeof probabilities === 'string') tally(skip, probabilities);
+      else out.push({ ...match, probabilities });
     }
     rows.set(horizon, out);
   }
-  return { rows, skipped, calibrations: calibrations.size };
+  return { rows, skipped, calibrations: forecaster.calibrations() };
 }

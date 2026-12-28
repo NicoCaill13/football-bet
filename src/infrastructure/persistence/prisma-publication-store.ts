@@ -169,7 +169,7 @@ export class PrismaPublicationReader implements PublicationReader {
       LEFT JOIN "PredictionOverUnder25" ou ON ou."predictionId" = p."id"
       LEFT JOIN "PredictionBtts" b ON b."predictionId" = p."id"
       WHERE s."scheduledKickoffAt" BETWEEN ${new Date(from)} AND ${new Date(to)}
-      ORDER BY s."scheduledKickoffAt", c."code", ht."name"`;
+      ORDER BY s."scheduledKickoffAt", c."code", ht."name", p."model"`;
     return rows.map((r) => ({
       predictionId: r.predictionId,
       manifestSha256: r.manifestSha256,

@@ -28,6 +28,8 @@ export interface EloEvent {
   readonly awayGoals: number;
   /** Instant from which the result may be used (mode-specific effective availability). */
   readonly availableAt: Instant;
+  /** Orders results that became available together, such as one sync after several days. */
+  readonly kickoffAt: Instant;
   /**
    * Temporal bootstrap: number of copies of the event (its week drawn k times, default 1). The
    * update is applied k times in a row, as if the result appeared k times in the stream; events
@@ -49,10 +51,13 @@ export function outcomeOf(homeGoals: number, awayGoals: number): Outcome1x2 {
       : 'AWAY';
 }
 
-/** Events in application order: (availableAt, matchId). */
+/** Events in application order: (availableAt, kickoffAt, matchId). */
 export function sortEloEvents(events: readonly EloEvent[]): EloEvent[] {
   return [...events].sort(
-    (a, b) => a.availableAt - b.availableAt || (a.matchId < b.matchId ? -1 : 1),
+    (a, b) =>
+      a.availableAt - b.availableAt ||
+      a.kickoffAt - b.kickoffAt ||
+      (a.matchId < b.matchId ? -1 : 1),
   );
 }
 
