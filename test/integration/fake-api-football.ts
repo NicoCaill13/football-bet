@@ -12,6 +12,8 @@ const HOME_GOALS = Number(process.env.FAKE_APIFB_SCORE ?? 2);
 
 function season(league: number, year: number) {
   const items: object[] = [];
+  // The French cup is played by the clubs of the French league.
+  const clubs = league === 66 ? 61 : league;
   const add = (h: number, a: number, round: string, status: string) => {
     const n = items.length;
     items.push({
@@ -27,7 +29,7 @@ function season(league: number, year: number) {
           ['away', a],
         ].map(([side, i]) => [
           side,
-          { id: league * 10 + Number(i), name: `Synthetic ${league} ${i}` },
+          { id: clubs * 10 + Number(i), name: `Synthetic ${clubs} ${i}` },
         ]),
       ),
       goals: { home: HOME_GOALS, away: n % 3 },
