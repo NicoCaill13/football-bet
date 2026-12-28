@@ -16,6 +16,16 @@ describe('systemd units', () => {
     expect(() => accessSync(script, constants.X_OK)).not.toThrow();
   });
 
+  it('reports every run, without changing its result', () => {
+    const line = unit('football-bet-engine.service').find((l) =>
+      l.startsWith('ExecStopPost='),
+    );
+    expect(line).toBe('ExecStopPost=-/opt/football-bet/scripts/notify-run.sh');
+    expect(() =>
+      accessSync(join(root, 'scripts/notify-run.sh'), constants.X_OK),
+    ).not.toThrow();
+  });
+
   it('runs at 04:30 and 08:00 UTC, and catches up a missed run', () => {
     const timer = unit('football-bet-engine.timer');
     expect(timer.filter((l) => l.startsWith('OnCalendar='))).toEqual([
