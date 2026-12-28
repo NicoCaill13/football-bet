@@ -38,5 +38,5 @@ Vérifier ensuite `engine_restored`, puis faire pointer `ENGINE_DATABASE_URL` de
 
 ## Décisions à prendre
 
-- Automatiser ou non.
+- Automatiser ou non : voir [`hosting.md`](hosting.md).
 - Support de la copie, fréquence et durée de conservation.

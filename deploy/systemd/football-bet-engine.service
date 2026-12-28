@@ -1,0 +1,19 @@
+# Daily engine run on a server. Not installed by the repository: see docs/hosting.md.
+# Adapt User, WorkingDirectory, ExecStart and PATH (Node version of .nvmrc) to the machine.
+[Unit]
+Description=football-bet engine: sync, predictions, backup, report
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=engine
+WorkingDirectory=/opt/football-bet
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# ENGINE_BACKUP_DIR, ENGINE_BACKUP_COPY_DIR, ENGINE_BACKUP_KEEP. Readable by the engine user only.
+EnvironmentFile=/etc/football-bet/engine.env
+ExecStart=/opt/football-bet/scripts/daily.sh
+TimeoutStartSec=1h
+UMask=0077
+NoNewPrivileges=true
