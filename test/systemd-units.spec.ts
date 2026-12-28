@@ -26,6 +26,21 @@ describe('systemd units', () => {
     ).not.toThrow();
   });
 
+  it('removes replaced engine images only, by the label set in the CI', () => {
+    const lines = unit('football-bet-engine.service').filter((l) =>
+      l.startsWith('ExecStartPost='),
+    );
+    // Without --all: an image with a tag stays.
+    expect(lines).toEqual([
+      'ExecStartPost=-/usr/bin/docker image prune --force --filter label=org.opencontainers.image.source=https://github.com/NicoCaill13/football-bet',
+    ]);
+    expect(
+      readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'),
+    ).toContain(
+      '--label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"',
+    );
+  });
+
   it('runs at 04:30 and 08:00 UTC, and catches up a missed run', () => {
     const timer = unit('football-bet-engine.timer');
     expect(timer.filter((l) => l.startsWith('OnCalendar='))).toEqual([
