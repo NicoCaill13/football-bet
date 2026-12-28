@@ -196,6 +196,19 @@ export function baselineVerdict(gain: PairedComparison): BaselineVerdict {
   return gain.z < 0 ? 'BETTER_THAN_BASELINE' : 'WORSE_THAN_BASELINE';
 }
 
+export type ChallengerVerdict =
+  | 'SAMPLE_TOO_SMALL'
+  | 'CHALLENGER_BETTER'
+  | 'REFERENCE_BETTER'
+  | 'INCONCLUSIVE';
+
+/** On challenger minus reference Log-Loss, same thresholds as the baseline verdict. */
+export function challengerVerdict(gap: PairedComparison): ChallengerVerdict {
+  if (!isLargeEnough(gap)) return 'SAMPLE_TOO_SMALL';
+  if (gap.z === null || Math.abs(gap.z) < SIGNIFICANT_Z) return 'INCONCLUSIVE';
+  return gap.z < 0 ? 'CHALLENGER_BETTER' : 'REFERENCE_BETTER';
+}
+
 export function driftVerdict(gap: PairedComparison): DriftVerdict {
   if (!isLargeEnough(gap)) return 'SAMPLE_TOO_SMALL';
   return gap.z !== null && gap.z >= SIGNIFICANT_Z

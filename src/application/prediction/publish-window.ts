@@ -9,6 +9,7 @@ import { Instant } from '../../domain/shared/instant';
 import { AvailabilityMode } from '../../domain/temporal/availability';
 import { PublicationPolicy } from '../../domain/temporal/publication';
 import { LeagueDataset } from '../ports/league-data-source';
+import { PredictionModel } from '../ports/prediction-store';
 import { PublicationStore } from '../ports/publication-store';
 import { tally } from '../../domain/shared/tally';
 
@@ -39,6 +40,7 @@ export async function publishWindow(input: {
     readonly policy: PublicationPolicy;
   };
   readonly publications: PublicationStore;
+  readonly model: PredictionModel;
   readonly forecast: (
     target: LeagueMatchRecord,
   ) => MarketProbabilities | string;
@@ -79,7 +81,7 @@ export async function publishWindow(input: {
         manifestId: input.manifestId,
         matchId: target.matchId,
         scheduleVersionId: target.schedule.versionId,
-        model: 'POISSON',
+        model: input.model,
         scopeKey: buildScopeKey({
           competition: dataset.competitionCode,
           perimeter: 'PRODUCTION',

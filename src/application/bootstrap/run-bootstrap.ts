@@ -24,7 +24,8 @@ import {
 } from '../../domain/model/metrics';
 import { MarketProbabilities } from '../../domain/model/score-matrix';
 import { runElo } from '../comparison/elo-model';
-import { GoalModelConfig, runGoalModels } from '../comparison/goal-models';
+import { GoalModelConfig } from '../forecast/goal-forecaster';
+import { runGoalModels } from '../comparison/goal-models';
 import { LeagueDataset } from '../ports/league-data-source';
 import { MatchResultProbabilities } from '../ports/prediction-store';
 import { ComparisonReportDto } from '../reports/comparison-report-dto';

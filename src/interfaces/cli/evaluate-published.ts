@@ -3,6 +3,7 @@ import {
   evaluatePublished,
   MarketEvaluations,
   ModelEvaluation,
+  PublishedPair,
 } from '../../application/evaluation/evaluate-published';
 import { FORECAST_COMPETITIONS } from '../../domain/competition/competition-catalog';
 import {
@@ -18,7 +19,8 @@ const USAGE = `Usage: evaluate-published [--competitions ${FORECAST_COMPETITIONS
 Compares the published pre-match predictions with the final results: Log-Loss, Brier, accuracy,
 gain over past outcome frequencies, drift and calibration, one block per model. The window is on
 the kickoff date, UTC, --from included and --to excluded. Aggregates only; excluded matches are
-counted by reason. No verdict on a small sample. A detected drift keeps exit code 0.
+counted by reason. CONSENSUS_INDEPENDENT is also compared
+with POISSON on the matches evaluated for both. No verdict on a small sample. A detected drift keeps exit code 0.
 Requires ENGINE_DATABASE_URL (loaded from .env). Read-only, no network call.`;
 
 const MARKET_LABELS: Readonly<Record<EvaluatedMarket, string>> = {
@@ -109,6 +111,18 @@ function printModel(m: ModelEvaluation): void {
   }
 }
 
+function printComparison(p: PublishedPair): void {
+  console.log(
+    `\n${p.challenger} against ${p.reference}: common matches ${p.common} | ${p.reference} only ${p.referenceOnly} | ${p.challenger} only ${p.challengerOnly} | forecast more than 1 h apart ${p.differentDecisionTime}`,
+  );
+  for (const market of EVALUATED_MARKETS) {
+    const { gap, verdict } = p.markets[market];
+    console.log(
+      `  ${MARKET_LABELS[market].padEnd(7)} n ${gap.count}, weeks ${gap.blocks}, LL gap ${num(gap.meanDifference)} (negative: ${p.challenger} better), z ${num(gap.z, 1)} -> ${verdict}`,
+    );
+  }
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
@@ -141,6 +155,7 @@ async function main(): Promise<void> {
     if (report.models.length === 0)
       console.log('No published prediction in this window.');
     for (const m of report.models) printModel(m);
+    if (report.comparison) printComparison(report.comparison);
     writeJsonReport(values.report, report);
   });
 }
