@@ -8,12 +8,14 @@ La spécification fait foi dans `docs/spec-v1.md`. Les issues GitHub de lot (#3 
 - 8 compétitions déclarées dès le départ : L1, LL, PL, SA, BUN, UCL, UEL, UECL. Identifiants internes indépendants des codes fournisseurs (F1, SP1, E0, I1, D1).
 - Marchés : 1N2, Over/Under 2.5, BTTS, sur 90 minutes temps additionnel inclus. Ni prolongation, ni tirs au but, ni qualification, ni live.
 
-# Scope actuel (au 24 décembre 2026)
+# Scope actuel (au 28 décembre 2026)
 
 Livré, voir `docs/reports/` :
 - L1, LL, PL, SA, BUN : historique, modèles, prédictions pré-match (Étapes 1 et 2).
 - UCL : matchs entre clubs de ces cinq championnats, le reste en `SKIP` (Étape 3). `PPL` et `DED` servent de contexte et ne sont jamais prédites.
-- Modèles : Poisson (production), Dixon-Coles (w = 0), Elo 1N2, consensus calibré, bootstrap temporel (Worker Threads autorisés pour lui seul), simulation `FIXED_UNIT`.
+- Publié : Poisson (référence sur les cinq championnats) et modèle UCL. `CONSENSUS_INDEPENDENT` est publié en observation sur les cinq championnats, sans cotes, réglages figés.
+- Livrés sans être publiés : Dixon-Coles (w = 0), Elo 1N2, consensus avec marché, bootstrap temporel (Worker Threads autorisés pour lui seul), simulation `FIXED_UNIT`.
+- Évaluation des prédictions publiées : `engine:evaluate-published`, lecture seule.
 - Actualités : dépôt manuel et extraction par règles, en observation seule (`observationOnly: true`, `weight: 0`).
 
 Règles de périmètre :
