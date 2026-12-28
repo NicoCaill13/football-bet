@@ -124,6 +124,67 @@ describe('import-api-football CLI (integration, synthetic replies)', () => {
     expect(all).toContain('Calls: 2.');
   }, 90_000);
 
+  describe('store-match-details', () => {
+    const store = (dir = archive) =>
+      runCli('store-match-details', ['--details-dir', dir]);
+    const rows = async () => ({
+      xg: await prisma.matchExpectedGoals.findMany(),
+      reds: await prisma.matchDismissals.findMany(),
+      artifacts: await prisma.sourceArtifact.count(),
+      collections: await prisma.sourceCollection.count(),
+    });
+
+    it('stores xG and red cards of linked matches, dated from their collection', async () => {
+      const before = await facts();
+      const { code, stdout, stderr } = store();
+      expect(stderr).toBe('');
+      expect(code).toBe(0);
+      expect(stdout).toContain(
+        'files 13, team xG 12, red cards known 12, {"STORED":12,"MATCH_NOT_LINKED":1}',
+      );
+      const { xg, reds } = await rows();
+      expect(xg).toHaveLength(12);
+      expect(Number(xg[0].homeExpectedGoals)).toBe(1.25);
+      expect(new Set(xg.map((r) => r.availabilityQuality))).toEqual(
+        new Set(['OBSERVED']),
+      );
+      expect(
+        reds
+          .filter((r) => r.homeFirstRedMinute ?? r.awayFirstRedMinute)
+          .map((r) => [r.homeFirstRedMinute, r.awayFirstRedMinute]),
+      ).toEqual([[null, 33]]);
+      expect(await facts()).toEqual(before);
+    }, 60_000);
+
+    it('writes nothing the second time', async () => {
+      const before = await rows();
+      expect(store().stdout).toContain('"ALREADY_STORED":12');
+      expect(await rows()).toEqual(before);
+    }, 60_000);
+
+    it('adds a corrected value from a later download, and only that', async () => {
+      const before = await rows();
+      const later = mkdtempSync(join(tmpdir(), 'api-football-'));
+      const args = [...PPL, '--details-dir', later, '--group', '20'];
+      expect(run(args, { FAKE_APIFB_XG: '1.30' }).code).toBe(0);
+      expect(store(later).stdout).toContain('"STORED":12');
+      const after = await rows();
+      expect(after.xg).toHaveLength(24);
+      expect(after.reds).toEqual(before.reds);
+      // The first download is older: it never comes back as the latest value.
+      expect(store().stdout).toContain('"ALREADY_STORED":12');
+      expect((await rows()).xg).toHaveLength(24);
+      rmSync(later, { recursive: true, force: true });
+    }, 90_000);
+
+    it('refuses an empty folder', () => {
+      const empty = mkdtempSync(join(tmpdir(), 'api-football-'));
+      const { code, stderr } = store(empty);
+      rmSync(empty, { recursive: true, force: true });
+      expect([code, stderr]).toEqual([1, 'No archived details there.\n']);
+    }, 60_000);
+  });
+
   it('fails without writing when the provider refuses the season', async () => {
     const before = await facts();
     const { code, stderr } = run(PPL, { FAKE_APIFB_REFUSE: '1' });

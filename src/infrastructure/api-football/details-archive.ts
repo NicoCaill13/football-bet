@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { DetailsFile } from '../../application/ports/match-details-store';
 import { ApiFootballClient, CallBudgetError } from './api-client';
+import { mapDetails } from './details-mapper';
 import { finishedFixtureId } from './fixture-mapper';
 
 const FILE = /^(\d+)\.json$/;
@@ -69,6 +71,38 @@ export class DetailsArchive {
       }
     }
     return null;
+  }
+
+  /** Archived "<league>-<season>" folders. */
+  async seasons(): Promise<string[]> {
+    if (!existsSync(this.directory)) return [];
+    return (await readdir(this.directory))
+      .filter((name) => /^\d+-\d{4}$/.test(name))
+      .sort();
+  }
+
+  /** Every file of a season, mapped. An unreadable file stops the reading. */
+  async read(season: string): Promise<DetailsFile[]> {
+    const files: DetailsFile[] = [];
+    for (const id of (await this.archivedIds(season)).sort()) {
+      const name = `${season}/${id}.json`;
+      const body = await readFile(join(this.directory, name));
+      try {
+        const details = mapDetails(JSON.parse(body.toString('utf8')));
+        if (details.externalMatchId !== id)
+          throw new Error('Not the fixture of its name.');
+        files.push({
+          name,
+          sha256: createHash('sha256').update(body).digest('hex'),
+          byteSize: body.byteLength,
+          details,
+        });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(`${name}: ${reason}`);
+      }
+    }
+    return files;
   }
 
   async coverage(season: string): Promise<DetailsCoverage> {
