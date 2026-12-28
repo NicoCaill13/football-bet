@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '.prisma/engine-client';
+import { FOOTBALL_DATA_CO_UK } from '../../application/history/history-reference';
 import {
   LeagueDataSource,
   LeagueDataset,
@@ -232,6 +233,10 @@ export class PrismaPredictionStore implements PredictionStore {
   }
 }
 
+/**
+ * Historical CSV odds only: the market reference of every backtest and simulation. Odds collected
+ * from another provider never enter it, whatever their operator or phase.
+ */
 export class PrismaMarketDataSource implements MarketDataSource {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -239,7 +244,10 @@ export class PrismaMarketDataSource implements MarketDataSource {
     competitionCode: string,
   ): Promise<ReadonlyMap<string, readonly MarketQuote[]>> {
     const snapshots = await this.prisma.marketSnapshot.findMany({
-      where: { match: { season: { competition: { code: competitionCode } } } },
+      where: {
+        match: { season: { competition: { code: competitionCode } } },
+        sourceArtifact: { provider: { code: FOOTBALL_DATA_CO_UK } },
+      },
       orderBy: { id: 'asc' },
       select: {
         matchId: true,

@@ -11,6 +11,7 @@ import { Clock } from '../../src/application/ports/clock';
 import { normalizeName } from '../../src/domain/identity/identity-resolution';
 import { Instant, instantFromEpochMs } from '../../src/domain/shared/instant';
 import { LocalFootballDataCoUkSource } from '../../src/infrastructure/football-data-co-uk/local-history-source';
+import { PrismaMarketDataSource } from '../../src/infrastructure/persistence/prisma-backtest-store';
 import { PrismaHistoryStore } from '../../src/infrastructure/persistence/prisma-history-store';
 import { PrismaIdentityResolutionStore } from '../../src/infrastructure/persistence/prisma-identity-resolution-store';
 import { createTestClient, truncateAll } from './engine-test-db';
@@ -179,6 +180,77 @@ describe('history import (integration, synthetic fixtures)', () => {
     expect(again.files.every((f) => f.resultVersions === 0)).toBe(true);
     expect(again.files.every((f) => f.snapshots === 0)).toBe(true);
     expect(after).toEqual({ ...before, links: before.links + 2 });
+  });
+
+  it('keeps the odds of another provider out of backtests, imports and coverage', async () => {
+    await runImport('v1');
+    await createAllTeams();
+    await runImport('v1');
+    const store = new PrismaHistoryStore(prisma);
+    const market = new PrismaMarketDataSource(prisma);
+    const before = {
+      quotes: await market.loadMarketQuotes('L1'),
+      coverage: await store.readCoverageFacts(),
+    };
+    expect(before.quotes.size).toBeGreaterThan(0);
+
+    // The same matches, operators, markets and phases, at other prices.
+    const provider = await prisma.provider.create({
+      data: { code: 'OTHER_ODDS', name: 'Synthetic odds provider' },
+    });
+    const collectedAt = new Date(clock.now());
+    const collection = await prisma.sourceCollection.create({
+      data: {
+        providerId: provider.id,
+        kind: 'API_SYNC',
+        status: 'COMPLETED',
+        toolVersion: 'test',
+        startedAt: collectedAt,
+        completedAt: collectedAt,
+      },
+    });
+    const artifact = await prisma.sourceArtifact.create({
+      data: {
+        providerId: provider.id,
+        sha256: 'f'.repeat(64),
+        byteSize: 1,
+        mediaType: 'application/json',
+        collectedAt,
+        collections: {
+          create: {
+            collectionId: collection.id,
+            originalName: 'odds',
+            collectedAt,
+          },
+        },
+      },
+    });
+    const csv = await prisma.marketSnapshot.findMany({
+      include: { prices: true },
+    });
+    for (const s of csv)
+      await prisma.marketSnapshot.create({
+        data: {
+          matchId: s.matchId,
+          operatorId: s.operatorId,
+          market: s.market,
+          declaredPhase: s.declaredPhase,
+          simultaneity: 'PROVIDER_GROUPED',
+          sourceArtifactId: artifact.id,
+          prices: {
+            create: s.prices.map((p) => ({
+              outcome: p.outcome,
+              decimalOdds: 50,
+            })),
+          },
+        },
+      });
+
+    expect(await market.loadMarketQuotes('L1')).toEqual(before.quotes);
+    expect(await store.readCoverageFacts()).toEqual(before.coverage);
+    // The v2 file changes one closing price: exactly the same writes as without the other odds.
+    const [f1819, f1920] = (await runImport('v2')).files;
+    expect([f1819.snapshots, f1920.snapshots]).toEqual([0, 1]);
   });
 
   it('a modified file creates a new artifact and versions only for changed rows', async () => {
