@@ -76,6 +76,7 @@ Si un CRON est décidé :
 
 - Retient la dernière prédiction pré-match de chaque match et la dernière version du résultat. Les matchs écartés sont comptés par motif, sans leurs probabilités.
 - Chaque modèle a son propre bloc : deux modèles ne sont jamais additionnés.
+- Le consensus est aussi comparé à Poisson, sur les seuls matchs évalués pour les deux. Cette comparaison sert à surveiller, pas à choisir un modèle : un écart de 0,003 demande environ 6 000 matchs.
 - La référence est la fréquence des issues dans la même compétition, avec les seuls résultats connus avant la prédiction.
 - Aucun verdict sous 100 matchs ou 8 semaines. Une dérive est affichée et inscrite dans le rapport JSON (`driftDetected`), avec un code de sortie 0.
 
