@@ -475,6 +475,8 @@ $$C_{\min}=\frac{1}{100}\max\left(
 3. **Mesures** : Log-Loss, Brier Score et courbes de calibration par compétition, marché, saison et horizon. Suivre couverture, rendement simulé et intervalles de confiance par blocs temporels. Après résultat définitif, calculer la CLV sur le même marché : $C_{\text{prise}}P_{\text{clôture sans marge}}-1$. Distinguer prix réellement pris et prix simulés.
 4. **Tests** : vérifier les distributions, la conservation des marginales à la tolérance de troncature près, l’équivalence à Poisson pour $\rho=0$ et l’invariance de l’Over 2,5 à taux fixes. Tester avant, à et après `lockAt`, les tâches retardées, caches expirés, reports, interruptions et corrections tardives. Vérifier qu’aucune requête de suivi en direct n’est émise. Tester les seuils stricts et inclusifs du § 10.4 et la frontière hebdomadaire UTC.
 5. **Validation prospective** : simuler sans engagement financier avant toute utilisation. Les performances historiques ne garantissent aucun rendement futur.
+   * Les prédictions publiées sont comparées aux résultats par `engine:evaluate-published`, en lecture seule.
+   * Si le coup d'envoi a changé depuis la prédiction, celle-ci est exclue avec le motif `SCHEDULE_CHANGED` : l'instant de décision et le verrou ne correspondent plus au match joué. Une nouvelle prédiction, publiée sur le nouvel horaire, reste évaluable. Les exclusions sont comptées par motif, jamais masquées.
 
 ### 11.1. Référence de clôture
 
