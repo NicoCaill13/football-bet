@@ -34,6 +34,7 @@ Options après `--`, par exemple `npm run engine:report -- --days 8`.
 | `engine:resolve-identities` | Traite la file des identités de clubs |
 | `engine:sync-fixtures` | Synchronise calendriers et résultats terminés depuis football-data.org |
 | `engine:import-api-football` | Importe des saisons passées depuis API-Football, sur demande : [`docs/api-football-import.md`](docs/api-football-import.md) |
+| `engine:store-match-details` | Enregistre les xG et cartons rouges déjà archivés, sans appel réseau : [`docs/api-football-storage.md`](docs/api-football-storage.md) |
 | `engine:predict-upcoming` | Publie les prédictions pré-match des 8 prochains jours |
 | `engine:report` | Restitue les prédictions publiées, en lecture seule |
 | `engine:evaluate-published` | Compare les prédictions publiées aux résultats réels, en lecture seule |
