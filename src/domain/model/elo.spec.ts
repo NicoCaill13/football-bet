@@ -32,9 +32,20 @@ const ev = (
   homeGoals: hg,
   awayGoals: ag,
   availableAt,
+  kickoffAt: availableAt,
 });
 
 describe('EloRunner', () => {
+  it('orders results that became available together by kickoff', () => {
+    const sync = at(20);
+    const late = { ...ev('a', 'x', 'y', 1, 0, sync), kickoffAt: at(15) };
+    const early = { ...ev('b', 'x', 'y', 0, 1, sync), kickoffAt: at(8) };
+    expect(sortEloEvents([late, early]).map((e) => e.matchId)).toEqual([
+      'b',
+      'a',
+    ]);
+  });
+
   it('applies the spec update with HFA in the expectation only', () => {
     const r = new EloRunner(config, [ev('m1', 'A', 'B', 1, 0, at(1))]);
     r.advanceTo(at(2));

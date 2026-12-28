@@ -20,15 +20,17 @@ import { Result } from '../../domain/shared/result';
 import { AvailabilityMode } from '../../domain/temporal/availability';
 import { MatchResultProbabilities } from '../ports/prediction-store';
 
+export type EloPass = (
+  target: LeagueMatchRecord,
+  decisionAt: Instant,
+) => MatchResultProbabilities | string;
+
 export interface EloForecaster {
   /**
    * A pass over decisions in non-decreasing time order. The forecast, or the reason
    * ELO_CALIBRATION_<error> when the rolling calibration failed.
    */
-  pass(): (
-    target: LeagueMatchRecord,
-    decisionAt: Instant,
-  ) => MatchResultProbabilities | string;
+  pass(): EloPass;
   /** Number of distinct calibrations computed so far. */
   calibrations(): number;
 }
@@ -67,6 +69,7 @@ export function createEloForecaster(
       homeGoals: r.result.homeGoals,
       awayGoals: r.result.awayGoals,
       availableAt: at,
+      kickoffAt: r.schedule.scheduledKickoffAt,
       ...(copies === 1 ? {} : { copies }),
     });
   }
