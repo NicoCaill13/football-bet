@@ -1,6 +1,6 @@
 /**
  * Preloaded by the CLI tests: replaces the network with synthetic API-Football replies. Each
- * league season holds 12 finished fixtures of 4 clubs, one finished play-off and one match in
+ * league season holds 12 finished fixtures of 4 clubs, one finished play-off against a fifth club and one match in
  * play, delivered although the filter excludes it. Waits are skipped.
  * FAKE_APIFB_SCORE changes the home goals; FAKE_APIFB_REFUSE answers a plan error.
  */
@@ -37,7 +37,7 @@ function season(league: number, year: number) {
   for (let h = 0; h < 4; h++)
     for (let a = 0; a < 4; a++)
       if (h !== a) add(h, a, `Regular Season - ${items.length + 1}`, 'FT');
-  add(0, 1, 'Relegation Round', 'FT');
+  add(0, 9, 'Relegation Round', 'FT');
   add(1, 2, 'Regular Season - 14', '2H');
   return items as { fixture: { id: number } }[];
 }
