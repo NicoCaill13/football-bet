@@ -210,18 +210,22 @@ model SourceArtifact {
   publishedAtQuality TimestampQuality?
   createdAt          DateTime          @default(now()) @db.Timestamptz(3)
 
-  provider         Provider                     @relation(fields: [providerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  collections      SourceArtifactCollection[]
-  scheduleVersions MatchScheduleVersion[]
-  resultVersions   MatchResultVersion[]
-  marketSnapshots  MarketSnapshot[]
-  resolutionQueue  IdentityResolutionQueue[]
-  manifests        ExperimentManifestArtifact[]
+  provider          Provider                     @relation(fields: [providerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  collections       SourceArtifactCollection[]
+  scheduleVersions  MatchScheduleVersion[]
+  resultVersions    MatchResultVersion[]
+  marketSnapshots   MarketSnapshot[]
+  resolutionQueue   IdentityResolutionQueue[]
+  manifests         ExperimentManifestArtifact[]
   // CHECK: sha256 ~ '^[0-9a-f]{64}$'; byteSize >= 0;
   //        (publishedAt IS NULL) = (publishedAtQuality IS NULL); publishedAtQuality <> 'OBSERVED'.
   // INVARIANT (written in the same transaction as the first SourceArtifactCollection row):
   //        collectedAt = MIN(SourceArtifactCollection.collectedAt) for this artifact.
   // TRIGGER: reject UPDATE and DELETE.
+  expectedGoals     MatchExpectedGoals[]
+  dismissals        MatchDismissals[]
+  calendarEntries   TeamCalendarEntry[]
+  calendarCoverages CalendarCoverage[]
 }
 
 /// One collection event of an artifact: links every collection run to the deduplicated bytes it
@@ -290,12 +294,13 @@ model Team {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
-  affiliations  TeamAffiliation[]
-  aliases       TeamAlias[]
-  mappings      ProviderEntityMapping[]
-  homeMatches   Match[]                 @relation("HomeTeam")
-  awayMatches   Match[]                 @relation("AwayTeam")
-  newsDocuments NewsDocument[]
+  affiliations    TeamAffiliation[]
+  aliases         TeamAlias[]
+  mappings        ProviderEntityMapping[]
+  homeMatches     Match[]                 @relation("HomeTeam")
+  awayMatches     Match[]                 @relation("AwayTeam")
+  newsDocuments   NewsDocument[]
+  calendarEntries TeamCalendarEntry[]
 }
 
 /// Historical club / competition / season affiliation: a team belongs to a league season,
@@ -441,6 +446,8 @@ model Match {
   mappings            ProviderEntityMapping[]
   // CHECK: homeTeamId <> awayTeamId; replaySequence >= 0;
   //        (replaySequence = 0) = (replayOfMatchId IS NULL).
+  expectedGoals       MatchExpectedGoals[]
+  dismissals          MatchDismissals[]
 
   @@unique([seasonId, stageCode, homeTeamId, awayTeamId, replaySequence])
   @@index([homeTeamId])
@@ -824,4 +831,74 @@ model NewsRemoval {
   removedAt DateTime          @default(now()) @db.Timestamptz(3)
 
   @@id([sha256, scope])
+}
+
+/// Team xG as delivered. Immutable. No row when the provider gives none, never one side only.
+model MatchExpectedGoals {
+  id                  String           @id @default(uuid()) @db.Uuid
+  matchId             String           @db.Uuid
+  sourceArtifactId    String           @db.Uuid
+  /// UNKNOWN when the provider declares none.
+  methodVersion       String
+  homeExpectedGoals   Decimal          @db.Decimal(6, 3)
+  awayExpectedGoals   Decimal          @db.Decimal(6, 3)
+  availableAt         DateTime         @db.Timestamptz(3)
+  availabilityQuality TimestampQuality
+  createdAt           DateTime         @default(now()) @db.Timestamptz(3)
+
+  match          Match          @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceArtifact SourceArtifact @relation(fields: [sourceArtifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([matchId, sourceArtifactId])
+}
+
+/// First red card of each team, regulation time. Immutable. NULL is "none", no row is "not known".
+model MatchDismissals {
+  id                  String           @id @default(uuid()) @db.Uuid
+  matchId             String           @db.Uuid
+  sourceArtifactId    String           @db.Uuid
+  homeFirstRedMinute  Int?
+  awayFirstRedMinute  Int?
+  availableAt         DateTime         @db.Timestamptz(3)
+  availabilityQuality TimestampQuality
+  createdAt           DateTime         @default(now()) @db.Timestamptz(3)
+
+  match          Match          @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceArtifact SourceArtifact @relation(fields: [sourceArtifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([matchId, sourceArtifactId])
+}
+
+/// Fixture of a followed team in a competition the engine does not hold. Immutable. No score.
+model TeamCalendarEntry {
+  id                    String   @id @default(uuid()) @db.Uuid
+  teamId                String   @db.Uuid
+  sourceArtifactId      String   @db.Uuid
+  providerFixtureId     String
+  providerCompetitionId String
+  seasonLabel           String
+  kickoffAt             DateTime @db.Timestamptz(3)
+  createdAt             DateTime @default(now()) @db.Timestamptz(3)
+
+  team           Team           @relation(fields: [teamId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceArtifact SourceArtifact @relation(fields: [sourceArtifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([teamId, providerFixtureId, sourceArtifactId], map: "TeamCalendarEntry_teamId_fixture_artifact_key")
+  @@index([teamId, kickoffAt])
+}
+
+/// Proof that the calendar of a competition season was read in full. Immutable.
+model CalendarCoverage {
+  id                    String   @id @default(uuid()) @db.Uuid
+  sourceArtifactId      String   @db.Uuid
+  providerCompetitionId String
+  seasonLabel           String
+  playedFixtures        Int
+  /// Entries are complete for kickoffs strictly before this instant.
+  completeBefore        DateTime @db.Timestamptz(3)
+  createdAt             DateTime @default(now()) @db.Timestamptz(3)
+
+  sourceArtifact SourceArtifact @relation(fields: [sourceArtifactId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([providerCompetitionId, seasonLabel, sourceArtifactId], map: "CalendarCoverage_competition_season_artifact_key")
 }

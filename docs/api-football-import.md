@@ -30,6 +30,6 @@ Exception : un match terminé après prolongation est daté de sa collecte, car 
 
 ## Options
 
-- `--details-dir` archive aussi les statistiques, événements et compositions, un fichier par match. **La base ne les lit pas encore** : leur stockage attend une décision (#85). Le dossier n'est pas inclus dans la sauvegarde de la base.
+- `--details-dir` archive aussi les statistiques, événements et compositions, un fichier par match. **La base ne les lit pas encore** : les tables existent, leur remplissage reste à écrire ([`api-football-storage.md`](api-football-storage.md)). Le dossier n'est pas inclus dans la sauvegarde de la base.
 - `--group 20` : 20 matchs par appel, avec le plan payant seulement.
 - `--max-calls` : 90 par défaut, sous les 100 appels par jour du plan gratuit. Une fois atteint, relancer la même commande : rien n'est téléchargé deux fois.

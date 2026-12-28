@@ -530,4 +530,82 @@ describe('Engine schema constraints (integration)', () => {
       ).rejects.toThrow(/ProviderEntityMapping_target_check/);
     });
   });
+
+  describe('API-Football storage', () => {
+    const source = () => ({
+      sourceArtifactId: s.artifactId,
+      availableAt: T0,
+      availabilityQuality: 'ESTIMATED' as const,
+    });
+    const xg = (home: number, away: number) => ({
+      ...source(),
+      matchId: s.matchId,
+      methodVersion: 'UNKNOWN',
+      homeExpectedGoals: home,
+      awayExpectedGoals: away,
+    });
+
+    it('stores one xG pair per match and artifact, never negative, never changed', async () => {
+      const row = await prisma.matchExpectedGoals.create({ data: xg(1.25, 0) });
+      await expect(
+        prisma.matchExpectedGoals.create({ data: xg(1, 1) }),
+      ).rejects.toThrow('Unique constraint');
+      await expect(
+        prisma.matchExpectedGoals.create({ data: xg(-1, 1) }),
+      ).rejects.toThrow('MatchExpectedGoals_not_negative');
+      await expect(
+        prisma.matchExpectedGoals.update({
+          where: { id: row.id },
+          data: { homeExpectedGoals: 2 },
+        }),
+      ).rejects.toThrow('immutable');
+    });
+
+    it('keeps "no red card" apart from "not known", in regulation time', async () => {
+      const data = { ...source(), matchId: s.matchId };
+      await expect(
+        prisma.matchDismissals.create({
+          data: { ...data, homeFirstRedMinute: 95 },
+        }),
+      ).rejects.toThrow('MatchDismissals_minutes');
+      const row = await prisma.matchDismissals.create({
+        data: { ...data, awayFirstRedMinute: 55 },
+      });
+      expect(row.homeFirstRedMinute).toBeNull();
+      await expect(
+        prisma.matchDismissals.delete({ where: { id: row.id } }),
+      ).rejects.toThrow('immutable');
+    });
+
+    it('stores cup calendars and their coverage, unchanged afterwards', async () => {
+      const match = await prisma.match.findUniqueOrThrow({
+        where: { id: s.matchId },
+      });
+      const common = {
+        sourceArtifactId: s.artifactId,
+        providerCompetitionId: '66',
+        seasonLabel: '2024-2025',
+      };
+      const entry = await prisma.teamCalendarEntry.create({
+        data: {
+          ...common,
+          teamId: match.homeTeamId,
+          providerFixtureId: '1',
+          kickoffAt: T0,
+        },
+      });
+      const coverage = await prisma.calendarCoverage.create({
+        data: { ...common, playedFixtures: 1, completeBefore: T0 },
+      });
+      await expect(
+        prisma.teamCalendarEntry.delete({ where: { id: entry.id } }),
+      ).rejects.toThrow('immutable');
+      await expect(
+        prisma.calendarCoverage.update({
+          where: { id: coverage.id },
+          data: { playedFixtures: 2 },
+        }),
+      ).rejects.toThrow('immutable');
+    });
+  });
 });
