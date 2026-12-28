@@ -15,9 +15,18 @@ run() {
   "$@"
 }
 
-run sync npm run --silent engine:sync-fixtures
+# On a server, compose.yml sits next to scripts/ and the code comes from the published image.
+engine() {
+  if [ -f compose.yml ]; then
+    docker compose run --rm -T engine node "dist/interfaces/cli/$1.js"
+  else
+    npm run --silent "engine:$1"
+  fi
+}
+
+run sync engine sync-fixtures
 predict_code=0
-run predict npm run --silent engine:predict-upcoming || predict_code=$?
+run predict engine predict-upcoming || predict_code=$?
 
 # A failed run may already have published predictions, which cannot be recomputed later: they are
 # saved in all cases, before the report.
@@ -30,5 +39,5 @@ if [ "$predict_code" -ne 0 ]; then
   step='predict'
   exit "$predict_code"
 fi
-run report npm run --silent engine:report
+run report engine report
 echo "daily: $(date -u +%Y-%m-%dT%H:%M:%SZ) done"

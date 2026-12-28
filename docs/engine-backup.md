@@ -36,7 +36,6 @@ docker exec -i football-bet-engine-db pg_restore -U engine -d engine_restored \
 
 Vérifier ensuite `engine_restored`, puis faire pointer `ENGINE_DATABASE_URL` dessus. L'ancienne base se supprime à la main, une fois la nouvelle validée.
 
-## Décisions à prendre
+## Sur le serveur
 
-- Automatiser ou non : voir [`hosting.md`](hosting.md).
-- Support de la copie, fréquence et durée de conservation.
+Une sauvegarde après chaque passage, six dumps gardés, sur la même machine que la base. Limite et réglages : [`hosting.md`](hosting.md).

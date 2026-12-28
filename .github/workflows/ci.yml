@@ -59,3 +59,30 @@ jobs:
       - run: npm ci
       - run: npm run engine:prisma:generate
       - run: npm run test:integration
+
+  # Built on every pull request, published only from master and once every test passes.
+  image:
+    needs: [checks, integration]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/nicocaill13/football-bet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: >-
+          docker build --build-arg "ENGINE_COMMIT=$GITHUB_SHA"
+          --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
+          -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:master" .
+      - run: docker run --rm "$IMAGE:master" node dist/interfaces/cli/predict-upcoming.js --help
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:master"

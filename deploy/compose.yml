@@ -1,0 +1,36 @@
+# Server only (docs/hosting.md): the database and the published engine image.
+# Values come from the .env file next to this one.
+name: football-bet-engine
+
+services:
+  engine-db:
+    image: postgres:16-alpine
+    container_name: football-bet-engine-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: engine
+      POSTGRES_PASSWORD: ${ENGINE_DB_PASSWORD:?}
+      POSTGRES_DB: engine
+    # Never reachable from outside: for an SSH tunnel only.
+    ports: ['127.0.0.1:55432:5432']
+    volumes:
+      - engine_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U engine -d engine']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Started by scripts/daily.sh for each command, never permanently.
+  engine:
+    image: ghcr.io/nicocaill13/football-bet:${ENGINE_IMAGE_TAG:-master}
+    profiles: [run]
+    depends_on:
+      engine-db:
+        condition: service_healthy
+    environment:
+      ENGINE_DATABASE_URL: postgresql://engine_app:${ENGINE_APP_PASSWORD:?}@engine-db:5432/engine
+      FOOTBALL_DATA_ORG_API_KEY: ${FOOTBALL_DATA_ORG_API_KEY:?}
+
+volumes:
+  engine_db_data:

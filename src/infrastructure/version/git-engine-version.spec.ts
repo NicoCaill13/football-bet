@@ -34,6 +34,13 @@ describe('engine version', () => {
     expect(cleanEngineVersion(false, dir)).toBe(head);
   });
 
+  it('is the commit of the image when there is no checkout', () => {
+    const commit = 'a'.repeat(40);
+    expect(gitEngineVersion(tmpdir(), commit)).toBe(commit);
+    for (const wrong of ['', 'master', `${commit}-dirty`])
+      expect(() => gitEngineVersion(tmpdir(), wrong)).toThrow(/ENGINE_COMMIT/);
+  });
+
   it('refuses an uncommitted tree unless allowed, then marks it dirty', () => {
     writeFileSync(join(dir, 'b.txt'), 'b\n');
     const head = git('rev-parse', 'HEAD');
