@@ -55,31 +55,47 @@ const UCL_LEAGUE_PHASE: SeasonFormat['stages'] = {
 
 const LEAGUE: SeasonFormat['stages'] = { REGULAR_SEASON: ROUND_ROBIN };
 
+/**
+ * Second phases played between clubs of the league only. Rounds that also hold play-offs against
+ * another division, or single play-off matches, stay undeclared: they are reported, not stored.
+ */
+const CHAMPIONSHIP: SeasonFormat['stages'] = {
+  ...LEAGUE,
+  CHAMPIONSHIP_ROUND: ROUND_ROBIN,
+};
+const RELEGATION: SeasonFormat['stages'] = { RELEGATION_ROUND: ROUND_ROBIN };
+const EUROPEAN_PLAY_OFF_GROUP: SeasonFormat['stages'] = {
+  CONFERENCE_LEAGUE_PLAY_OFF_GROUP: ROUND_ROBIN,
+};
+
 /** Context leagues follow the UCL rule: 2023 to 2025 reconstructed, 2026-2027 observed. */
-const contextLeague = (competitionCode: CompetitionCode): SeasonFormat[] => [
+const contextLeague = (
+  competitionCode: CompetitionCode,
+  stages: SeasonFormat['stages'] = LEAGUE,
+): SeasonFormat[] => [
   {
     competitionCode,
     seasonLabel: '2023-2024',
     availability: 'RECONSTRUCTED',
-    stages: LEAGUE,
+    stages,
   },
   {
     competitionCode,
     seasonLabel: '2024-2025',
     availability: 'RECONSTRUCTED',
-    stages: LEAGUE,
+    stages,
   },
   {
     competitionCode,
     seasonLabel: '2025-2026',
     availability: 'RECONSTRUCTED',
-    stages: LEAGUE,
+    stages,
   },
   {
     competitionCode,
     seasonLabel: '2026-2027',
     availability: 'OBSERVED',
-    stages: LEAGUE,
+    stages,
   },
 ];
 
@@ -110,6 +126,23 @@ export const SEASON_FORMATS: readonly SeasonFormat[] = Object.freeze([
   },
   ...contextLeague('PPL'),
   ...contextLeague('DED'),
+  ...contextLeague('BEL', { ...CHAMPIONSHIP, ...EUROPEAN_PLAY_OFF_GROUP }),
+  ...contextLeague('TUR'),
+  ...contextLeague('GRE', {
+    ...CHAMPIONSHIP,
+    ...EUROPEAN_PLAY_OFF_GROUP,
+    ...RELEGATION,
+  }),
+  ...contextLeague('AUT', { ...CHAMPIONSHIP, ...RELEGATION }),
+  // Calendar-year season: "2024-2025" holds the matches of March to December 2024.
+  ...contextLeague('NOR'),
+  ...contextLeague('UKR'),
+  ...contextLeague('CZE', CHAMPIONSHIP),
+  ...contextLeague('AZE', {
+    ...LEAGUE,
+    REGULAR_SEASON_SECOND_HALF: ROUND_ROBIN,
+  }),
+  ...contextLeague('SVK', CHAMPIONSHIP),
 ]);
 
 export function findSeasonFormat(

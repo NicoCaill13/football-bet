@@ -3,7 +3,7 @@ import { MarginMethod } from '../../domain/market/margin-removal';
 import { EloConfig } from '../../domain/model/elo';
 import { ConsensusReport } from './consensus-evaluation';
 import { DualTemporalVariant } from './dual-temporal-model';
-import { GoalModelConfig } from './goal-models';
+import { GoalModelConfig } from '../forecast/goal-forecaster';
 import { ModelSummary } from './model-scores';
 
 export interface GridLine {

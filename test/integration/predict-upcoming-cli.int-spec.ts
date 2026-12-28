@@ -1,3 +1,5 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CollectionStatus, PrismaClient } from '.prisma/engine-client';
 import { createTestClient, truncateAll } from './engine-test-db';
@@ -7,8 +9,9 @@ import { runCli } from './run-cli';
 describe('predict-upcoming CLI (integration)', () => {
   let prisma: PrismaClient;
   const sandbox = new GitSandbox();
-  const predict = (args: string[] = []) =>
-    runCli('predict-upcoming', args, { cwd: sandbox.dir });
+  const reports = mkdtempSync(join(tmpdir(), 'predict-upcoming-'));
+  const predict = (args: string[] = [], preload?: string) =>
+    runCli('predict-upcoming', args, { cwd: sandbox.dir, preload });
   const expectNothingWritten = async () => {
     expect(await prisma.experimentManifest.count()).toBe(0);
     expect(await prisma.prediction.count()).toBe(0);
@@ -59,6 +62,7 @@ describe('predict-upcoming CLI (integration)', () => {
 
   afterAll(async () => {
     sandbox.remove();
+    rmSync(reports, { recursive: true, force: true });
     await truncateAll(prisma);
     await prisma.$disconnect();
   });
@@ -120,14 +124,33 @@ describe('predict-upcoming CLI (integration)', () => {
     await expectRefused('SYNC_IN_FUTURE');
   }, 60_000);
 
-  it('runs both models on a clean tree after a complete and recent sync', async () => {
+  it('runs the three models on a clean tree after a complete and recent sync', async () => {
     expect(sync().code).toBe(0);
     const run = predict();
     expect(run.stderr).toBe('');
     expect(run.code).toBe(0);
     const manifests = await prisma.experimentManifest.findMany();
-    expect(manifests).toHaveLength(2);
+    expect(manifests).toHaveLength(3);
     expect(run.stdout).toContain(`engine ${sandbox.git('rev-parse', 'HEAD')})`);
     expect(run.stdout).not.toContain('-dirty');
+  }, 60_000);
+
+  it('ends with code 0, a warning and a FAILED field when the consensus breaks', async () => {
+    expect(sync().code).toBe(0);
+    const file = join(reports, 'failed.json');
+    const run = predict(
+      ['--report', file],
+      join(__dirname, 'failing-consensus.ts'),
+    );
+    expect(run.code).toBe(0);
+    expect(run.stderr).toContain('WARNING: CONSENSUS_INDEPENDENT');
+    expect(run.stderr).toContain('synthetic consensus failure');
+    const report = JSON.parse(readFileSync(file, 'utf8'));
+    expect(report.CONSENSUS_INDEPENDENT).toEqual({
+      status: 'FAILED',
+      cause: 'synthetic consensus failure',
+    });
+    expect(report.competitions).toHaveLength(5);
+    expect(report.continental.competitions).toHaveLength(1);
   }, 60_000);
 });

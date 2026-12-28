@@ -4,6 +4,20 @@ import {
   CompetitionNotForecastableError,
 } from './competition-catalog';
 
+const CONTEXT = [
+  'PPL',
+  'DED',
+  'BEL',
+  'TUR',
+  'GRE',
+  'AUT',
+  'NOR',
+  'UKR',
+  'CZE',
+  'AZE',
+  'SVK',
+];
+
 describe('COMPETITION_CATALOG', () => {
   it('declares the eight V1.0 competitions with unique codes', () => {
     const all = COMPETITION_CATALOG.map((c) => c.code);
@@ -45,15 +59,15 @@ describe('COMPETITION_CATALOG', () => {
     expect(enabled.every((c) => c.kind === 'DOMESTIC_LEAGUE')).toBe(true);
   });
 
-  it('declares PPL and DED as context only', () => {
+  it('declares the leagues of the other UCL clubs as context only', () => {
     expect(
       COMPETITION_CATALOG.filter((c) => c.status === 'CONTEXT_ONLY').map(
         (c) => c.code,
       ),
-    ).toEqual(['PPL', 'DED']);
+    ).toEqual([...CONTEXT]);
   });
 
-  it.each(['PPL', 'DED', 'UCL', 'UEL', 'UECL', 'XX'])(
+  it.each([...CONTEXT, 'UCL', 'UEL', 'UECL', 'XX'])(
     'refuses any forecast run on %s',
     (code) => {
       expect(() => assertForecastable(['L1', code])).toThrow(

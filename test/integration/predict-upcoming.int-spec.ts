@@ -4,6 +4,10 @@ import {
   DEFAULT_PREDICT_UPCOMING_CONFIG,
   predictUpcoming,
 } from '../../src/application/prediction/predict-upcoming';
+import {
+  CONSENSUS_PREDICT_CONFIG,
+  predictConsensusUpcoming,
+} from '../../src/application/prediction/predict-consensus-upcoming';
 import { restitutePredictions } from '../../src/application/prediction/restitute-predictions';
 import {
   PrismaLeagueDataSource,
@@ -14,6 +18,7 @@ import {
   PrismaPublicationStore,
 } from '../../src/infrastructure/persistence/prisma-publication-store';
 import { createTestClient, truncateAll } from './engine-test-db';
+import { runCli } from './run-cli';
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
@@ -265,6 +270,46 @@ describe('predict-upcoming and restitution (integration, synthetic league)', () 
     expect(report.coverage).toEqual([
       { competitionCode: 'L1', upcoming: 2, confirmed: 1 },
     ]);
+  });
+
+  it('publishes the consensus next to Poisson, and reports each model apart', async () => {
+    const consensus = () =>
+      predictConsensusUpcoming({
+        source: new PrismaLeagueDataSource(prisma),
+        predictions: new PrismaPredictionStore(prisma),
+        publications: new PrismaPublicationStore(prisma),
+        hasher,
+        engineVersion: 'test-engine',
+        config: { ...CONSENSUS_PREDICT_CONFIG, competitions: ['L1'] },
+      });
+    const poisson = () =>
+      prisma.prediction.findMany({
+        where: { model: 'POISSON' },
+        include: { matchResult: true, overUnder25: true, btts: true },
+      });
+    const before = await poisson();
+    expect(before).toHaveLength(1);
+
+    const first = await consensus();
+    expect(first.competitions[0]).toMatchObject({
+      published: 1,
+      skipped: { NOT_CONFIRMED: 1 },
+    });
+    expect((await consensus()).competitions[0]).toMatchObject({
+      published: 0,
+      alreadyPublished: 1,
+    });
+    expect(await poisson()).toEqual(before);
+
+    const report = await restitute();
+    expect(report.predictions.map((p) => p.prediction.model).sort()).toEqual([
+      'CONSENSUS_INDEPENDENT',
+      'POISSON',
+    ]);
+    const { stdout } = runCli('report');
+    expect(stdout).toContain(
+      'active predictions {"POISSON":1,"CONSENSUS_INDEPENDENT (observation)":1}',
+    );
   });
 
   it('never restitutes probabilities after lockAt, nor on a superseded schedule', async () => {

@@ -1,4 +1,3 @@
-import { COMPETITION_CATALOG } from '../../domain/competition/competition-catalog';
 import {
   CHAMPION_GOAL_MODEL,
   MINIMUM_EFFECTIVE_SAMPLE_SIZE,
@@ -8,9 +7,12 @@ import { ContinentalVariant } from './continental-model';
 /** UCL model settings shared by the evaluation and the prediction run. */
 export const UCL_MODEL_SETTINGS = Object.freeze({
   competition: 'UCL',
-  strengthLeagues: COMPETITION_CATALOG.filter(
-    (c) => c.kind === 'DOMESTIC_LEAGUE',
-  ).map((c): string => c.code),
+  /**
+   * Leagues of the evaluated model. Fixed here, not read from the catalog: declaring or importing
+   * another context league must not change the published forecasts. Adding one needs its own
+   * evaluation (docs/api-football-evaluation-protocol.md).
+   */
+  strengthLeagues: ['L1', 'LL', 'PL', 'SA', 'BUN', 'PPL', 'DED'],
   national: {
     xiPerDay: CHAMPION_GOAL_MODEL.xiPerDay,
     nu: CHAMPION_GOAL_MODEL.nu,
