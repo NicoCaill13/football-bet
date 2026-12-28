@@ -1,6 +1,9 @@
 # Dedicated PostgreSQL for the pre-match engine (prisma/engine). Isolated from
 # other projects: own Compose project, container, volume and a
-# loopback-only port (55432). Local development credentials only, never reused elsewhere.
+# loopback-only port (55432). The default password is public, for local development only.
+# On a server, set in the environment or in .env:
+#   ENGINE_DB_PASSWORD  read when the volume is created, ignored by an existing database
+#   ENGINE_DB_RESTART   unless-stopped, to start the database again after a reboot
 #   Start: npm run engine:db:up
 #   Stop:  npm run engine:db:down   (keeps data; add -v manually only to drop the volume)
 name: football-bet-engine
@@ -9,9 +12,10 @@ services:
   engine-db:
     image: postgres:16-alpine
     container_name: football-bet-engine-db
+    restart: '${ENGINE_DB_RESTART:-no}'
     environment:
       POSTGRES_USER: engine
-      POSTGRES_PASSWORD: engine_local_dev
+      POSTGRES_PASSWORD: ${ENGINE_DB_PASSWORD:-engine_local_dev}
       POSTGRES_DB: engine
     ports:
       - '127.0.0.1:55432:5432'
