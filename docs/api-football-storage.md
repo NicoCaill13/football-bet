@@ -1,6 +1,6 @@
 # Stockage des xG, cartons et calendriers de coupes (issue #85)
 
-Migration `20261228100000_api_football_storage`, autorisée le 28 décembre 2026. `engine:store-match-details` remplit les xG et les cartons. **Aucun modèle ne lit ces tables.**
+Migration `20261228100000_api_football_storage`, autorisée le 28 décembre 2026. `engine:store-match-details` remplit les xG et les cartons, `engine:import-cup-calendars` les calendriers. **Aucun modèle ne lit ces tables.**
 
 ## Décisions
 
@@ -36,6 +36,21 @@ npm run engine:store-match-details -- --details-dir /chemin/hors/depot
 ```
 
 La commande lit les détails archivés par `engine:import-api-football`, sans aucun appel réseau. Elle affiche par saison ce qui est enregistré et ce qui manque. Une relance n'ajoute rien ; un nouveau téléchargement ajoute une ligne seulement si une valeur a changé.
+
+## Remplir les calendriers
+
+```bash
+npm run engine:import-cup-calendars -- --seasons 2023,2024
+```
+
+Sur demande seulement, un appel par compétition et par saison. La commande lit les coupes et supercoupes nationales des cinq pays, l'UCL, l'UEL et l'UECL. Elle enregistre **les dates des matchs joués, jamais un score**, et ne crée ni match ni club.
+
+- **Importer d'abord le championnat** de la même saison. Si un de ses clubs n'est pas relié à API-Football, le calendrier est refusé en entier, avec le nom du club : ses matchs de coupe manqueraient sans que personne ne le voie.
+- Les autres clubs non reliés, par exemple d'une division inférieure, sont ignorés.
+- Match arrêté : compté, car il a été joué au moins en partie. Match gagné sur tapis vert : ignoré.
+- `completeBefore` est fixé 24 heures avant la collecte, car un match du dernier jour peut manquer.
+
+**Pour lire un calendrier**, partir de la dernière ligne `CalendarCoverage` de la compétition et de la saison, puis prendre les dates du même artefact. L'UCL figure aussi parmi les matchs du moteur : compter **au plus un match par équipe et par jour** en réunissant les deux sources.
 
 ## `eligibleForXgModel`
 
