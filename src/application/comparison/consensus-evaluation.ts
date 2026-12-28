@@ -434,7 +434,12 @@ function marketReport(
   };
 }
 
-/** Calibrated probabilities of the three markets by test match, in row order. */
+/**
+ * Calibrated probabilities of the three markets by test match, in row order. All or nothing: an
+ * archived consensus always holds its three markets, so one market without a pool leaves the
+ * whole horizon out. The error stays in the fit report of that market; the comparison is
+ * deterministic and can be run again once the cause is fixed.
+ */
 function finalPredictions(
   matchResult: readonly ScoredRow[],
   overUnder: readonly ScoredRow[],

@@ -1,5 +1,13 @@
+import * as outputCalibration from '../../domain/consensus/output-calibration';
 import { MarketProbabilities } from '../../domain/model/score-matrix';
+import { err } from '../../domain/shared/result';
 import { ConsensusRow, evaluateConsensus } from './consensus-evaluation';
+
+jest.mock('../../domain/consensus/output-calibration', () => ({
+  ...jest.requireActual<typeof outputCalibration>(
+    '../../domain/consensus/output-calibration',
+  ),
+}));
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -136,6 +144,34 @@ describe('evaluateConsensus', () => {
           expect(f.error).toBeNull();
     const m = out.markets.find((x) => x.market === 'MATCH_RESULT')!;
     expect(m.testCount.withMarket).toBeGreaterThan(0);
+  });
+
+  it('archives no consensus when one market fails, declares it, and keeps the other reports', () => {
+    const original = outputCalibration.fitOutputCalibration;
+    const binaryFits: number[] = [];
+    const spy = jest
+      .spyOn(outputCalibration, 'fitOutputCalibration')
+      .mockImplementation((data) => {
+        // Binary fits, in order: O/U independent, O/U with market, then BTTS.
+        if (data[0].probabilities.length === 2 && binaryFits.push(1) === 3)
+          return err('NOT_CONVERGED');
+        return original(data);
+      });
+    const failed = evaluateConsensus(rows(1500));
+    spy.mockRestore();
+    const errorsOf = (market: string) =>
+      failed.report.markets
+        .find((m) => m.market === market)!
+        .fits.find((f) => f.kind === 'INDEPENDENT')!.error;
+    expect(errorsOf('BTTS')).toBe('CALIBRATION_NOT_CONVERGED');
+    expect(errorsOf('MATCH_RESULT')).toBeNull();
+    expect(errorsOf('OVER_UNDER_2_5')).toBeNull();
+    expect(failed.predictions.size).toBeGreaterThan(0);
+    expect(
+      [...failed.predictions.values()].every(
+        (p) => p.independent === null && p.consensus === null,
+      ),
+    ).toBe(true);
   });
 
   it('is deterministic', () => {
