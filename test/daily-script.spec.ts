@@ -1,7 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -82,6 +84,29 @@ describe('scripts/daily.sh', () => {
     expect(run.code).toBe(7);
     expect(run.calls).toEqual([STEPS[0], STEPS[1], ...DUMP]);
     expect(run.stderr).toContain('FAILED at predict');
+  });
+
+  it('runs the published image when compose.yml is there', () => {
+    mkdirSync(join(dir, 'scripts'));
+    copyFileSync(
+      resolve(__dirname, '../scripts/daily.sh'),
+      join(dir, 'scripts/daily.sh'),
+    );
+    writeFileSync(join(dir, 'compose.yml'), '');
+    writeFileSync(
+      join(dir, 'docker'),
+      `#!/bin/sh\necho "$*" >> "${dir}/calls"\n`,
+    );
+    const run = spawnSync(join(dir, 'scripts/daily.sh'), {
+      encoding: 'utf8',
+      env: { PATH: `${dir}:${process.env.PATH}` },
+    });
+    expect(run.status).toBe(0);
+    expect(readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n')).toEqual(
+      ['sync-fixtures', 'predict-upcoming', 'report'].map(
+        (c) => `compose run --rm -T engine node dist/interfaces/cli/${c}.js`,
+      ),
+    );
   });
 
   it('stops before the report when the backup fails', () => {

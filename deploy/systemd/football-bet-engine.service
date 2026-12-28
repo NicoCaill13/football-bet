@@ -1,5 +1,4 @@
-# Daily engine run on a server. Not installed by the repository: see docs/hosting.md.
-# Adapt User, WorkingDirectory, ExecStart, ExecStopPost and PATH (Node version of .nvmrc) to the machine.
+# Daily engine run on a server, installed by scripts/server-setup.sh: see docs/hosting.md.
 [Unit]
 Description=football-bet engine: sync, predictions, backup, report
 Requires=docker.service
@@ -10,10 +9,10 @@ Wants=network-online.target
 Type=oneshot
 User=engine
 WorkingDirectory=/opt/football-bet
-Environment=PATH=/usr/local/bin:/usr/bin:/bin
-# ENGINE_BACKUP_DIR, ENGINE_BACKUP_COPY_DIR, ENGINE_BACKUP_KEEP, ENGINE_HEALTHCHECK_URL.
-# Readable by the engine user only.
-EnvironmentFile=/etc/football-bet/engine.env
+# Secrets included. Readable by the engine user only.
+EnvironmentFile=/opt/football-bet/.env
+# Latest image of master. If the registry is down, the image already there is used.
+ExecStartPre=-/usr/bin/docker compose pull --quiet engine
 ExecStart=/opt/football-bet/scripts/daily.sh
 # Also after a failure or a timeout. The leading - keeps the result of the run itself.
 ExecStopPost=-/opt/football-bet/scripts/notify-run.sh

@@ -1,0 +1,9 @@
+# Nothing enters the build unless listed here.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!prisma/engine/schema.prisma
+!src
+**/*.spec.ts
