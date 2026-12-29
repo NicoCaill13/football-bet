@@ -31,6 +31,8 @@ services:
     environment:
       ENGINE_DATABASE_URL: postgresql://engine_app:${ENGINE_APP_PASSWORD:?}@engine-db:5432/engine
       FOOTBALL_DATA_ORG_API_KEY: ${FOOTBALL_DATA_ORG_API_KEY:?}
+      # Optional: without it, no odds are read.
+      API_FOOTBALL_KEY: ${API_FOOTBALL_KEY:-}
 
 volumes:
   engine_db_data:

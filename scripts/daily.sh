@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Daily engine run: sync, predictions, backup, report. Stops at the first failure with a non-zero
-# exit code; only a failed prediction run is still backed up first. Installs nothing and schedules
+# exit code; only a failed prediction run is still backed up first, and odds are still read after it. Installs nothing and schedules
 # nothing. predict-upcoming keeps its own guards.
 # The backup runs only when ENGINE_BACKUP_DIR is set (see docs/engine-backup.md).
 set -euo pipefail
@@ -35,9 +35,20 @@ if [ -n "${ENGINE_BACKUP_DIR:-}" ]; then
 else
   echo 'daily: no backup, ENGINE_BACKUP_DIR is not set' >&2
 fi
+
+# One odds reading a day, by the 08:00 UTC run, only where the provider key is set. After the
+# backup, so that it can neither delay nor block it: its failure is raised at the very end.
+odds_code=0
+if [ -n "${API_FOOTBALL_KEY:-}" ] && [ "$(date -u +%H)" -ge 8 ]; then
+  run odds engine collect-odds || odds_code=$?
+fi
 if [ "$predict_code" -ne 0 ]; then
   step='predict'
   exit "$predict_code"
 fi
 run report engine report
+if [ "$odds_code" -ne 0 ]; then
+  step='odds'
+  exit "$odds_code"
+fi
 echo "daily: $(date -u +%Y-%m-%dT%H:%M:%SZ) done"

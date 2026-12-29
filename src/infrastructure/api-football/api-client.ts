@@ -1,6 +1,7 @@
 /**
- * API-Football v3 client, restricted to FINISHED fixtures by an allowlist checked BEFORE any
- * network call: no live endpoint, no live status, no polling loop. The key is sent in a header
+ * API-Football v3 client, restricted by an allowlist checked BEFORE any network call to FINISHED
+ * fixtures, fixtures NOT STARTED and pre-match odds: no live endpoint, no live status, no polling
+ * loop. The key is sent in a header
  * only, to one fixed host, and never appears in errors, logs or reports.
  */
 export const API_FOOTBALL_BASE_URL = 'https://v3.football.api-sports.io';
@@ -27,14 +28,33 @@ export type ApiFootballRequest =
       readonly league: string;
       readonly season: number;
     }
-  | { readonly kind: 'details'; readonly fixtureIds: readonly string[] };
+  | { readonly kind: 'details'; readonly fixtureIds: readonly string[] }
+  /** Fixtures of one UTC day, not started: a match in play is never even delivered. */
+  | { readonly kind: 'not-started'; readonly date: string }
+  /** Pre-match odds of one fixture (not the live odds endpoint). */
+  | { readonly kind: 'odds'; readonly fixtureId: string };
 
 export class ForbiddenRequestError extends Error {}
 /** The call budget of the run is spent: what is left is for a later run. */
 export class CallBudgetError extends Error {}
 
 export function buildUrl(request: ApiFootballRequest): URL {
+  if (request.kind === 'odds') {
+    if (!/^\d+$/.test(request.fixtureId))
+      throw new ForbiddenRequestError('Invalid fixture id.');
+    const odds = new URL('/odds', API_FOOTBALL_BASE_URL);
+    odds.searchParams.set('fixture', request.fixtureId);
+    return odds;
+  }
   const url = new URL('/fixtures', API_FOOTBALL_BASE_URL);
+  if (request.kind === 'not-started') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(request.date))
+      throw new ForbiddenRequestError('Invalid date.');
+    url.searchParams.set('date', request.date);
+    url.searchParams.set('status', 'NS');
+    url.searchParams.set('timezone', 'UTC');
+    return url;
+  }
   if (request.kind === 'season') {
     if (!/^\d+$/.test(request.league) || !/^\d{4}$/.test(`${request.season}`))
       throw new ForbiddenRequestError('Invalid league or season.');
