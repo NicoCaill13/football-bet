@@ -48,7 +48,7 @@ L'image ne contient que le code compilé et ses dépendances. Le commit y est in
 
    Les mots de passe de la base sont générés sur le serveur, dans `.env`, sans être affichés. Un `.env` existant est conservé. Rien n'est démarré.
 
-2. Envoyer la clé football-data.org, lue dans le `.env` local, et l'adresse Healthchecks.io :
+2. Envoyer les clés football-data.org et API-Football, lues dans le `.env` local, et l'adresse Healthchecks.io. **La clé API-Football active le relevé quotidien des cotes** ([`pre-match-odds.md`](pre-match-odds.md)) :
 
    ```bash
    scripts/server-secrets.sh <serveur>

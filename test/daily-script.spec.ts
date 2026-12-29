@@ -86,6 +86,46 @@ describe('scripts/daily.sh', () => {
     expect(run.stderr).toContain('FAILED at predict');
   });
 
+  describe('odds', () => {
+    const at = (hour: string) => {
+      writeFileSync(
+        join(dir, 'date'),
+        `#!/bin/sh\n[ "$2" = "+%H" ] && echo ${hour} || echo now\n`,
+      );
+      chmodSync(join(dir, 'date'), 0o755);
+      return { ...backup(), DOCKER_CODE: '0', API_FOOTBALL_KEY: 'secret-key' };
+    };
+    const ODDS = 'engine:collect-odds';
+
+    it('reads them after the backup, in the 08:00 run only', () => {
+      const run = daily(at('08'));
+      expect(run.code).toBe(0);
+      expect(run.calls).toEqual([STEPS[0], STEPS[1], ...DUMP, ODDS, STEPS[2]]);
+      rmSync(join(dir, 'calls'));
+      expect(daily(at('04')).calls).not.toContain(ODDS);
+    });
+
+    it('does nothing without the provider key', () => {
+      expect(daily({ ...at('08'), API_FOOTBALL_KEY: '' }).calls).not.toContain(
+        ODDS,
+      );
+    });
+
+    it('raises a failure at the end only, without the key', () => {
+      const run = daily({ ...at('09'), FAILING: ODDS });
+      expect(run.code).toBe(7);
+      expect(run.calls[run.calls.length - 1]).toBe(STEPS[2]);
+      expect(run.stderr).toContain('FAILED at odds');
+      expect(run.stderr).not.toContain('secret-key');
+    });
+
+    it('still reads them when the predictions fail', () => {
+      const run = daily({ ...at('08'), FAILING: STEPS[1] });
+      expect(run.calls[run.calls.length - 1]).toBe(ODDS);
+      expect(run.stderr).toContain('FAILED at predict');
+    });
+  });
+
   it('runs the published image when compose.yml is there', () => {
     mkdirSync(join(dir, 'scripts'));
     copyFileSync(
